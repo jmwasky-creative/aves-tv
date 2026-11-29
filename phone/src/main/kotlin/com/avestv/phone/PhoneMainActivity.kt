@@ -519,6 +519,21 @@ class PhoneMainActivity : AppCompatActivity() {
         emitUpload("start", 0, uris.size, "准备推送 ${uris.size} 张照片到「$albumName」...", false)
 
         lifecycleScope.launch {
+            val alive = withContext(Dispatchers.IO) {
+                apiClient.probeInfo(tv.ip, tv.port, logFailure = true) != null
+            }
+            if (!alive) {
+                uploading = false
+                val hint = if (UsbReconnectPolicy.isLoopbackTv(tv)) {
+                    "电视端无响应（可能被系统后台冻结，请将「电视相册接收器」省电策略设为「无限制」或切回电视端唤醒后再试）"
+                } else {
+                    "电视端暂时无响应，请确认电视端正在运行且与手机在同一局域网"
+                }
+                logStore.warn("UPLOAD", "Pre-flight check failed for ${tv.ip}:${tv.port}")
+                emitUpload("done", 0, uris.size, hint, false)
+                return@launch
+            }
+
             var succeeded = 0
             var failed = 0
             var lastError: String? = null
@@ -527,8 +542,17 @@ class PhoneMainActivity : AppCompatActivity() {
                 val mode = UploadPlanner.modeFor(replaceWholeAlbum, idx)
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
+                        val t0 = System.nanoTime()
                         transcoder.prepare(uri, optimizeFor4k = optimize4k).use { prepared ->
-                            apiClient.uploadPhoto(tv, albumName, prepared, mode)
+                            val prepareMs = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(0L)
+                            val t1 = System.nanoTime()
+                            val res = apiClient.uploadPhoto(tv, albumName, prepared, mode)
+                            val uploadMs = ((System.nanoTime() - t1) / 1_000_000L).coerceAtLeast(0L)
+                            logStore.info(
+                                "UPLOAD",
+                                "${idx + 1}/${uris.size} ${prepared.fileName} (${prepared.contentLength}B): prepare=${prepareMs}ms, upload=${uploadMs}ms",
+                            )
+                            res
                         }
                     }
                 }
@@ -536,7 +560,9 @@ class PhoneMainActivity : AppCompatActivity() {
                     succeeded++
                 } else {
                     failed++
-                    lastError = result.exceptionOrNull()?.message
+                    val err = result.exceptionOrNull()
+                    lastError = err?.message
+                    logStore.error("UPLOAD", "${idx + 1}/${uris.size} failed", err)
                 }
             }
             uploading = false

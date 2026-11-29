@@ -17,12 +17,15 @@
       <p id="stats" class="stat">已收相册：0 个 · 照片：0 张 · 可用空间：--</p>
       <p id="network" class="stat">局域网地址（手机自动搜，无需手动填）：正在读取</p>
       <p id="usbStatus" class="stat">USB 直连：等待手机通过 USB 接入</p>
+      <p id="batteryStatus" class="stat">后台保活：检查中...</p>
       <p id="event" class="stat">最新动态：等待手机推送</p>
     </section>
+    <section id="albumBar" class="tv-albums" hidden></section>
     <div class="actions">
       <button id="openAves" type="button">打开原版 Aves 播放</button>
       <button id="rename" type="button">修改电视名称</button>
       <button id="autoStart" type="button">开机自启：已开启</button>
+      <button id="batteryWhitelist" type="button">允许后台无限制运行</button>
       <button id="toggleLogs" type="button">查看日志</button>
     </div>
     <section id="logPanel" class="panel" hidden>
@@ -41,6 +44,11 @@
       var seen = null;
       var seenUsb = null;
       var holdEvent = "";
+      var holdEventUntil = 0;
+      var holdEventBase = "";
+      var lastServerEvent = "";
+      var selectedAlbum = "";
+      var lastAlbumsKey = "";
       var deviceNameEl = document.getElementById("deviceName");
       var currentName = "客厅电视";
 
@@ -76,8 +84,64 @@
           "局域网地址（手机自动搜，无需手动填）：" + (state.ipText || "未检测到局域网连接（请确认电视已连 Wi-Fi 或网线）");
         document.getElementById("usbStatus").textContent =
           "USB 直连：" + (state.usbStatusText || "电脑预览模式（支持 adb reverse 隧道）");
-        document.getElementById("event").textContent = "最新动态：" + (holdEvent || state.lastEvent || "等待手机推送");
+        var serverEvent = state.lastEvent || "等待手机推送";
+        if (holdEvent && (Date.now() > holdEventUntil || (lastServerEvent && serverEvent !== holdEventBase))) {
+          holdEvent = "";
+          holdEventUntil = 0;
+        }
+        lastServerEvent = serverEvent;
+        document.getElementById("event").textContent = "最新动态：" + (holdEvent || serverEvent);
         document.getElementById("autoStart").textContent = state.autoStart ? "开机自启：已开启" : "开机自启：已关闭";
+        var batteryEl = document.getElementById("batteryStatus");
+        var batteryBtn = document.getElementById("batteryWhitelist");
+        if (!native) {
+          batteryEl.textContent = "后台保活：电脑预览模式（无需保活设置）";
+          batteryBtn.textContent = "后台保活（仅安卓端）";
+        } else if (state.batteryOptIgnored) {
+          batteryEl.textContent = "后台保活：已豁免系统省电限制";
+          batteryBtn.textContent = "后台保活：已开启";
+        } else {
+          batteryEl.textContent = "后台保活：受系统省电限制（切后台可能被冻结，建议点击下方按钮允许无限制运行）";
+          batteryBtn.textContent = "允许后台无限制运行";
+        }
+
+        var albums = Array.isArray(state.albums) ? state.albums : [];
+        var openBtn = document.getElementById("openAves");
+        if (albums.length > 0) {
+          if (!selectedAlbum || !albums.some(function (a) { return a.name === selectedAlbum; })) {
+            selectedAlbum = albums[0].name;
+          }
+          openBtn.textContent = "打开 Aves：" + selectedAlbum;
+        } else {
+          selectedAlbum = "";
+          openBtn.textContent = "打开原版 Aves 播放";
+        }
+
+        var albumBar = document.getElementById("albumBar");
+        var albumsKey = albums.map(function (a) { return a.name + ":" + a.photoCount; }).join("|") + "::" + selectedAlbum;
+        if (albums.length > 1) {
+          albumBar.hidden = false;
+          if (albumsKey !== lastAlbumsKey) {
+            lastAlbumsKey = albumsKey;
+            albumBar.innerHTML = "";
+            albums.forEach(function (album) {
+              var chip = document.createElement("button");
+              chip.type = "button";
+              chip.className = "tv-album-chip";
+              chip.setAttribute("aria-pressed", album.name === selectedAlbum ? "true" : "false");
+              chip.textContent = album.name + " (" + album.photoCount + "张)";
+              chip.addEventListener("click", function () {
+                selectedAlbum = album.name;
+                lastAlbumsKey = "";
+                refresh();
+              });
+              albumBar.appendChild(chip);
+            });
+          }
+        } else {
+          albumBar.hidden = true;
+          lastAlbumsKey = "";
+        }
       }
 
       var logPanel = document.getElementById("logPanel");
@@ -161,9 +225,15 @@
 
       document.getElementById("openAves").addEventListener("click", function () {
         if (native) {
-          var msg = native.openAves();
+          var msg = native.openAvesAlbum ? native.openAvesAlbum(selectedAlbum) : native.openAves();
           if (msg) {
             holdEvent = msg;
+            holdEventUntil = Date.now() + 6000;
+            holdEventBase = lastServerEvent;
+            refresh();
+          } else {
+            holdEvent = "";
+            holdEventUntil = 0;
             refresh();
           }
           return;
@@ -189,6 +259,25 @@
           var on = localStorage.getItem("avestv.autoStart") !== "0";
           localStorage.setItem("avestv.autoStart", on ? "0" : "1");
         }
+        refresh();
+      });
+
+      document.getElementById("batteryWhitelist").addEventListener("click", function () {
+        if (native && native.requestBatteryWhitelist) {
+          var msg = native.requestBatteryWhitelist();
+          if (msg) {
+            holdEvent = msg;
+            holdEventUntil = Date.now() + 6000;
+            holdEventBase = lastServerEvent;
+          } else {
+            holdEvent = "";
+            holdEventUntil = 0;
+          }
+          refresh();
+          return;
+        }
+        previewEvent = "浏览器预览无需设置后台保活";
+        localStorage.setItem("avestv.lastEvent", previewEvent);
         refresh();
       });
 

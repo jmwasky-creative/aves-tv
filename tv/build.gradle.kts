@@ -13,8 +13,8 @@ android {
         applicationId = "com.avestv.tv"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
     }
 
     val keystorePropertiesFile = rootProject.file("keystore.properties")
@@ -65,4 +65,5 @@ dependencies {
     implementation(libs.androidx.activity.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.google.material)
+    testImplementation(libs.junit)
 }

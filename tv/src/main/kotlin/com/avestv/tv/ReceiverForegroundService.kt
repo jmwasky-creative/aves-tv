@@ -13,10 +13,12 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.avestv.protocol.AlbumInfo
 import com.avestv.protocol.DebugLogStore
 import com.avestv.protocol.DiscoveryProtocol
 import com.avestv.protocol.UdpDiscoveryResponder
@@ -43,6 +45,7 @@ data class ReceiverRuntimeState(
     val httpPort: Int = DiscoveryProtocol.HTTP_DEFAULT_PORT,
     val albumCount: Int = 0,
     val totalPhotos: Int = 0,
+    val albums: List<AlbumInfo> = emptyList(),
     val freeBytes: Long = 0L,
     val lastEvent: String = "等待手机推送",
     val error: String? = null,
@@ -64,6 +67,7 @@ class ReceiverForegroundService : Service() {
     private var nsdRegistrationListener: NsdManager.RegistrationListener? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -247,6 +251,16 @@ class ReceiverForegroundService : Service() {
     @Suppress("DEPRECATION")
     private fun acquireLocks() {
         runCatching {
+            val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if (pm != null && wakeLock == null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "avestv:receiver").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+                logStore.info("POWER", "Acquired PARTIAL_WAKE_LOCK")
+            }
+        }
+        runCatching {
             val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
             if (multicastLock == null) {
                 multicastLock = wifi.createMulticastLock("avestv-multicast").apply {
@@ -270,6 +284,10 @@ class ReceiverForegroundService : Service() {
 
     private fun releaseLocks() {
         runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+        wakeLock = null
+        runCatching {
             if (multicastLock?.isHeld == true) multicastLock?.release()
         }
         multicastLock = null
@@ -282,14 +300,16 @@ class ReceiverForegroundService : Service() {
     private fun refreshState(eventText: String?) {
         val port = httpServer?.boundPort ?: DiscoveryProtocol.HTTP_DEFAULT_PORT
         val info = repository.deviceInfo(port)
+        val albums = repository.listAlbums()
         val ips = detectLocalLanIpv4s()
         _state.value = _state.value.copy(
             running = httpServer != null,
             deviceName = info.deviceName,
             localIps = ips,
             httpPort = port,
-            albumCount = info.albumCount,
-            totalPhotos = info.totalPhotos,
+            albumCount = albums.size,
+            totalPhotos = albums.sumOf { it.photoCount },
+            albums = albums,
             freeBytes = info.freeBytes,
             lastEvent = eventText ?: _state.value.lastEvent,
             error = null,

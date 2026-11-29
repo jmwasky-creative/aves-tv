@@ -23,6 +23,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Only needed on Android 8/9 (API 26-28); Android 10+ uses MediaStore without storage permission -->
     <uses-permission
@@ -35,6 +36,9 @@
     <queries>
         <package android:name="deckers.thibault.aves" />
         <package android:name="deckers.thibault.aves.libre" />
+        <package android:name="deckers.thibault.aves.izzy" />
+        <package android:name="deckers.thibault.aves.huawei" />
+        <package android:name="deckers.thibault.aves.debug" />
     </queries>
 
     <application
