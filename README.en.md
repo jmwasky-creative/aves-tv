@@ -19,7 +19,8 @@ A local-first dual-device Android app suite: **the phone app automatically disco
 - **No `MANAGE_EXTERNAL_STORAGE` Needed**: On Android 10+, photos are written directly as app-owned `MediaStore` items with zero intrusive storage permission prompts.
 - **4K JPEG Compatibility Optimization**: Reads EXIF orientation and converts oversized or `.heic` photos into upright 4K (3840px long edge) JPEGs by default to ensure smooth decoding on older TVs while saving flash storage (can be toggled off for originals).
 - **TV Album Management & Multi-Select Batch Delete**: Preview TV albums on your phone, switch between append (overwrite by filename) and replace-album modes, delete single photos, **multi-select / select-all batch delete**, or clear an entire album (phone originals are never touched).
-- **Persistent Debug Logs Across Both Devices**: Both TV and phone keep a 500-entry ring buffer + rolling log file (`512KB` rotation). The phone UI includes a built-in log viewer to inspect, copy, or clear **both TV logs (`GET/DELETE /api/v1/logs`) and phone logs**.
+- **Persistent Debug Logs Across Both Devices**: Both TV and phone keep a 500-entry ring buffer + rolling log file (`512KB` rotation). The phone UI includes a built-in log viewer to inspect, copy, or clear **both TV logs (`GET/DELETE /api/v1/logs`) and phone logs**, plus a 1s pre-flight liveness check and per-photo `prepare`/`upload` timing logs.
+- **Direct Aves Album Launch & Keep-Alive**: Tapping **打开 Aves: `<AlbumName>`** on TV opens stock Aves directly into that pushed album (with a multi-album switcher when multiple albums exist). Includes `PARTIAL_WAKE_LOCK` and a **允许后台无限制运行** shortcut for Android battery optimization / Xiaomi HyperOS PowerKeeper.
 
 ## Project Structure
 
@@ -34,8 +35,8 @@ A local-first dual-device Android app suite: **the phone app automatically disco
 
 Prebuilt APKs are no longer committed under `dist/`. Signed Release APKs are published in [**GitHub Releases**](https://github.com/jmwasky-creative/aves-tv/releases):
 
-- TV Receiver: `tv-release-v0.1.apk` (App name: **电视相册接收器**)
-- Phone Sender: `phone-release-v0.1.apk` (App name: **电视相册推送**)
+- TV Receiver: `tv-release-v0.2.apk` (App name: **电视相册接收器**)
+- Phone Sender: `phone-release-v0.2.apk` (App name: **电视相册推送**)
 
 ## Build from Source
 
@@ -43,7 +44,7 @@ Requires JDK 17+ and Android SDK (API 35):
 
 ```bash
 # Run unit tests and build Release APKs
-./gradlew :protocol:test :phone:testDebugUnitTest assembleRelease
+./gradlew :protocol:test :phone:testDebugUnitTest :tv:testDebugUnitTest assembleRelease
 
 # Or build Debug APKs (debug-signed, ready to install)
 ./gradlew assembleDebug
@@ -71,13 +72,13 @@ Open the printed `phone.html` and `tv.html` URLs in your browser (default port `
 
 ### 1. TV Setup (One-Time)
 1. Install stock **Aves** on your Android TV (from F-Droid or GitHub Releases, v1.15+ recommended).
-2. Install `tv-release-v0.1.apk` from GitHub Releases.
+2. Install `tv-release-v0.2.apk` from GitHub Releases.
 3. Open **电视相册接收器** once with the TV remote and confirm the top-right badge shows `运行中 · 自动可发现` (grant storage permission on Android 8/9; zero prompts on Android 10+).
-4. Disable battery optimization for the receiver app in TV system settings so it stays alive in the background.
-5. Tap **打开原版 Aves 播放** to open Aves and start a slideshow on `TVAlbums/<AlbumName>`, or bind it as your Android TV screensaver.
+4. Disable battery optimization for the receiver app (or tap **允许后台无限制运行** in the TV UI) so it stays alive in the background.
+5. Tap **打开 Aves：`<AlbumName>`** to jump straight into that album in stock Aves and start a slideshow, or bind it as your Android TV screensaver.
 
 ### 2. Sending Photos from Your Phone
-1. Install `phone-release-v0.1.apk` from GitHub Releases.
+1. Install `phone-release-v0.2.apk` from GitHub Releases.
 2. Connect using either method:
    - **Wi-Fi LAN**: Keep phone and TV on the same non-isolated LAN; the app connects automatically (or use **手动连 IP**).
    - **Direct USB (No Wi-Fi needed)**: Plug your unlocked phone into the TV's USB port with a data cable and accept the USB permission prompts.

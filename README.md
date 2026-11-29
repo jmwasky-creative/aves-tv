@@ -19,7 +19,8 @@
 - **绕过 Android TV 11/12 权限限制**：Android 10+ 上直接通过 `MediaStore` 写入本应用拥有的媒体条目，**无需 `MANAGE_EXTERNAL_STORAGE` 权限，也不依赖系统文件选择器**。
 - **手机端 4K JPEG 兼容优化**：默认在推送前读取 EXIF 扶正方向，并将超大图或 `.heic` 转为最高 4K（长边 3840px）高质量 JPEG，兼容老款电视解码且节省电视闪存（可随时关闭改传原图）。
 - **电视相册管理与多选批量删除**：手机端可按相册名切换预览电视端照片，支持单张删除、**多选 / 全选批量删除**及清空整本相册（均不影响手机原图）。
-- **双端持久化调试日志**：TV 端与手机端均自动记录关键 HTTP 请求、UDP 发现、USB/AOA 状态及异常并滚动落盘；手机端可直接切换查看并复制「电视端日志 / 手机端日志」（`GET/DELETE /api/v1/logs`）。
+- **双端持久化调试日志**：TV 端与手机端均自动记录关键 HTTP 请求、UDP 发现、USB/AOA 状态及异常并滚动落盘；手机端可直接切换查看并复制「电视端日志 / 手机端日志」（`GET/DELETE /api/v1/logs`），并记录推送前 1 秒探活与每张图 `prepare`/`upload` 分段耗时。
+- **一键打开原版 Aves 直达相册 & 后台保活**：TV 端点击「打开 Aves：&lt;相册名&gt;」可直接跳入原版 Aves 对应推送相册（多相册时支持遥控器/触屏切换）；内置 `PARTIAL_WAKE_LOCK` 保活与「允许后台无限制运行」引导（适配小米 HyperOS 省电策略与标准安卓电池优化白名单）。
 
 ## 模块结构
 
@@ -34,8 +35,8 @@
 
 仓库不再内置 `dist/` 二进制安装包，签名 Release APK 统一发布在 [**GitHub Releases**](https://github.com/jmwasky-creative/aves-tv/releases)：
 
-- 电视端：`tv-release-v0.1.apk`（应用名：**电视相册接收器**）
-- 手机端：`phone-release-v0.1.apk`（应用名：**电视相册推送**）
+- 电视端：`tv-release-v0.2.apk`（应用名：**电视相册接收器**）
+- 手机端：`phone-release-v0.2.apk`（应用名：**电视相册推送**）
 
 ## 本地编译
 
@@ -43,7 +44,7 @@
 
 ```bash
 # 运行单元测试并打包 Release APK
-./gradlew :protocol:test :phone:testDebugUnitTest assembleRelease
+./gradlew :protocol:test :phone:testDebugUnitTest :tv:testDebugUnitTest assembleRelease
 
 # 或仅打 Debug 包（自带调试签名，可直接安装）
 ./gradlew assembleDebug
@@ -71,15 +72,15 @@
 
 ### 1. 电视端准备（只需配置一次）
 1. 在 Android TV 上安装原版 **Aves**（F-Droid 或 GitHub Release，建议 v1.15+，无需改造）。
-2. 从 GitHub Releases 下载并安装 `tv-release-v0.1.apk`（应用名：**电视相册接收器**）。
+2. 从 GitHub Releases 下载并安装 `tv-release-v0.2.apk`（应用名：**电视相册接收器**）。
 3. 用电视遥控器打开一次「电视相册接收器」，看到右上角显示「运行中 · 自动可发现」即可（Android 8/9 老电视按提示同意存储权限；Android 10+ 零权限弹窗）。
-4. 建议在电视系统设置中将「电视相册接收器」设为电池不优化，确保后台长驻。
-5. 点界面上的「打开原版 Aves 播放」进入 Aves：
-   - 打开 `TVAlbums` 下的对应相册即可遥控器一键开始幻灯片循环播放；
+4. 建议在电视系统设置中将「电视相册接收器」设为电池不优化（或点击界面上的「允许后台无限制运行」），确保后台长驻。
+5. 点界面上的「打开 Aves：&lt;相册名&gt;」直达原版 Aves 对应相册：
+   - 进入相册后即可遥控器一键开始幻灯片循环播放；
    - 或在 Android TV 系统设置 → 屏保 中选择 Aves，并绑定刚推送的相册，待机自动轮播。
 
 ### 2. 手机端日常推图
-1. 从 GitHub Releases 下载并安装 `phone-release-v0.1.apk`（应用名：**电视相册推送**）。
+1. 从 GitHub Releases 下载并安装 `phone-release-v0.2.apk`（应用名：**电视相册推送**）。
 2. 选择以下任一连接方式：
    - **Wi-Fi 局域网**：手机与电视连在同一个家庭局域网（路由器请勿开启 AP / 访客隔离），打开 App 自动连上（跨网段可用顶部「手动连 IP」）。
    - **USB 直连**：无 Wi-Fi 时，直接用 USB 数据线将解锁的手机插到电视 USB 口，按弹窗授权即可自动建立直连通道。

@@ -78,13 +78,13 @@ class TvLanScanner(
     suspend fun probeUsb(usbBridgePort: Int? = null): List<DiscoveredTv> = withContext(Dispatchers.IO) {
         val out = mutableListOf<DiscoveredTv>()
         if (usbBridgePort != null && usbBridgePort in 1..65535) {
-            val info = apiClient.probeInfo(UsbReconnectPolicy.LOOPBACK_IP, usbBridgePort)
+            val info = apiClient.probeInfo(UsbReconnectPolicy.LOOPBACK_IP, usbBridgePort, logFailure = true)
             if (info != null) {
                 out.add(DiscoveredTv(UsbReconnectPolicy.LOOPBACK_IP, info, "USB 直连（AOA）", port = usbBridgePort))
             }
         }
         if (usbBridgePort != DiscoveryProtocol.HTTP_DEFAULT_PORT) {
-            val info = apiClient.probeInfo(UsbReconnectPolicy.LOOPBACK_IP, DiscoveryProtocol.HTTP_DEFAULT_PORT)
+            val info = apiClient.probeInfo(UsbReconnectPolicy.LOOPBACK_IP, DiscoveryProtocol.HTTP_DEFAULT_PORT, logFailure = true)
             if (info != null) {
                 out.add(
                     DiscoveredTv(

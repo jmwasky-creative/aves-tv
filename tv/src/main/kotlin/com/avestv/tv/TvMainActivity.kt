@@ -2,10 +2,14 @@ package com.avestv.tv
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.text.format.Formatter
 import android.view.View
 import android.webkit.ConsoleMessage
@@ -23,6 +27,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 
@@ -188,18 +193,65 @@ class TvMainActivity : AppCompatActivity() {
         ReceiverForegroundService.start(this)
     }
 
-    private fun openAves(): String {
-        val candidates = listOf("deckers.thibault.aves", "deckers.thibault.aves.libre")
-        for (pkg in candidates) {
-            val launch = packageManager.getLaunchIntentForPackage(pkg)
-            if (launch != null) {
-                startActivity(launch)
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        val pm = getSystemService(PowerManager::class.java)
+        return pm?.isIgnoringBatteryOptimizations(packageName) == true
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun requestIgnoreBatteryOptimizations(): String {
+        val logStore = ReceiverForegroundService.getLogStore(this)
+        val miuiIntent = Intent().apply {
+            component = ComponentName(
+                "com.miui.powerkeeper",
+                "com.miui.powerkeeper.ui.HiddenAppsConfigActivity",
+            )
+            putExtra("package_name", packageName)
+            putExtra("package_label", getString(R.string.app_name))
+        }
+        if (runCatching { startActivity(miuiIntent) }.isSuccess) {
+            logStore.info("POWER", "Opened MIUI PowerKeeper battery config")
+            return ""
+        }
+        if (!isIgnoringBatteryOptimizations()) {
+            val requestIntent = Intent(
+                Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName"),
+            )
+            if (runCatching { startActivity(requestIntent) }.isSuccess) {
+                logStore.info("POWER", "Opened ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS")
                 return ""
             }
         }
-        val message = "电视上尚未安装原版 Aves 相册，请从 F-Droid 或 GitHub 安装 Aves 后再打开"
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-        return message
+        val detailsIntent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:$packageName"),
+        )
+        if (runCatching { startActivity(detailsIntent) }.isSuccess) {
+            logStore.warn("POWER", "Opened ACTION_APPLICATION_DETAILS_SETTINGS")
+            return ""
+        }
+        val msg = "无法打开系统省电设置，请在系统设置中手动将本应用设为无限制"
+        logStore.error("POWER", msg)
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        return msg
+    }
+
+    private fun openAves(requestedAlbum: String? = null): String {
+        val targetAlbum = requestedAlbum?.trim()?.takeIf { it.isNotEmpty() }
+            ?: ReceiverForegroundService.state.value.albums.firstOrNull()?.name
+        val albumDirPath = targetAlbum?.let { AvesLauncher.resolveAlbumDirectory(it) }
+        return when (val result = AvesLauncher.open(this, albumDirPath = albumDirPath, logStore = ReceiverForegroundService.getLogStore(this))) {
+            is AvesLauncher.LaunchResult.Launched -> ""
+            is AvesLauncher.LaunchResult.NotInstalled -> {
+                Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                result.message
+            }
+            is AvesLauncher.LaunchResult.Failed -> {
+                Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                result.message
+            }
+        }
     }
 
     private inner class TvBridge {
@@ -218,11 +270,20 @@ class TvMainActivity : AppCompatActivity() {
                 put("statusText", if (state.running) "运行中 · 自动可发现" else "未运行")
                 put("albumCount", state.albumCount)
                 put("totalPhotos", state.totalPhotos)
+                put("albums", JSONArray().apply {
+                    state.albums.forEach { album ->
+                        put(JSONObject().apply {
+                            put("name", album.name)
+                            put("photoCount", album.photoCount)
+                        })
+                    }
+                })
                 put("freeBytes", state.freeBytes)
                 put("freeLabel", freeLabel)
                 put("ipText", ipText)
                 put("lastEvent", state.lastEvent)
                 put("autoStart", prefs.autoStartEnabled)
+                put("batteryOptIgnored", isIgnoringBatteryOptimizations())
                 put("usbConnected", state.usbConnected)
                 put("usbStatusText", state.usbStatusText)
             }.toString()
@@ -243,14 +304,51 @@ class TvMainActivity : AppCompatActivity() {
         }
 
         @android.webkit.JavascriptInterface
-        fun openAves(): String {
+        fun openAves(): String = openAvesAlbum("")
+
+        @android.webkit.JavascriptInterface
+        fun openAvesAlbum(albumName: String): String {
             var message = ""
             val done = java.util.concurrent.CountDownLatch(1)
             runOnUiThread {
-                message = runCatching { this@TvMainActivity.openAves() }.getOrDefault("")
-                done.countDown()
+                message = try {
+                    this@TvMainActivity.openAves(albumName)
+                } catch (e: Throwable) {
+                    ReceiverForegroundService.getLogStore(this@TvMainActivity)
+                        .error("AVES", "JS bridge openAves failed", e)
+                    "打开 Aves 失败：${e.message ?: e.javaClass.simpleName}"
+                } finally {
+                    done.countDown()
+                }
             }
-            done.await(2, java.util.concurrent.TimeUnit.SECONDS)
+            if (!done.await(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                ReceiverForegroundService.getLogStore(this@TvMainActivity)
+                    .warn("AVES", "JS bridge openAves timed out")
+                return "打开 Aves 超时，请重试"
+            }
+            return message
+        }
+
+        @android.webkit.JavascriptInterface
+        fun requestBatteryWhitelist(): String {
+            var message = ""
+            val done = java.util.concurrent.CountDownLatch(1)
+            runOnUiThread {
+                message = try {
+                    this@TvMainActivity.requestIgnoreBatteryOptimizations()
+                } catch (e: Throwable) {
+                    ReceiverForegroundService.getLogStore(this@TvMainActivity)
+                        .error("POWER", "JS bridge requestBatteryWhitelist failed", e)
+                    "打开省电设置失败：${e.message ?: e.javaClass.simpleName}"
+                } finally {
+                    done.countDown()
+                }
+            }
+            if (!done.await(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                ReceiverForegroundService.getLogStore(this@TvMainActivity)
+                    .warn("POWER", "JS bridge requestBatteryWhitelist timed out")
+                return "打开省电设置超时，请重试"
+            }
             return message
         }
 

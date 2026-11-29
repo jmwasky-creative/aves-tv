@@ -456,6 +456,36 @@ button:disabled {
   gap: clamp(12px, 1.5vw, 20px);
 }
 
+.tv .tv-albums {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.tv .tv-album-chip {
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 2px solid var(--stroke);
+  background: var(--panel);
+  color: var(--text);
+  font-size: clamp(14px, 1.4vw, 20px);
+}
+
+.tv .tv-album-chip[aria-pressed="true"] {
+  background: var(--on);
+  color: var(--on-ink);
+  border-color: #34d399;
+}
+
+.tv .tv-album-chip:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: 2px;
+  background: var(--focus);
+  color: #0b1220;
+  border-color: #ffffff;
+}
+
 .tv .actions button {
   flex: 1 1 16rem;
   max-width: 100%;
