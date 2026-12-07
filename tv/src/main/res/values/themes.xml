@@ -1,7 +1,5 @@
 <resources>
-    <style name="Theme.AvesTvReceiver" parent="Theme.Material3.Dark.NoActionBar">
+    <style name="Theme.AvesTvReceiver" parent="@android:style/Theme.DeviceDefault.NoActionBar">
         <item name="android:windowBackground">#0B1220</item>
-        <item name="colorPrimary">#38BDF8</item>
-        <item name="colorSurface">#111827</item>
     </style>
 </resources>

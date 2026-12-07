@@ -160,4 +160,125 @@ class UsbHttpTunnelTest {
             server.close()
         }
     }
+
+    @Test
+    fun directInProcessHostBridgeForwardsRequestsAndKeepAlive() {
+        val store = PreviewAlbumStore()
+        val server = StreamingHttpServer(port = 0, store = store, keepAliveIdleTimeoutMs = 200)
+
+        val c2hOut = PipedOutputStream()
+        val c2hIn = PipedInputStream(c2hOut, 128 * 1024)
+        val h2cOut = PipedOutputStream()
+        val h2cIn = PipedInputStream(h2cOut, 128 * 1024)
+
+        val hostBridge = UsbTunnelHostBridge(
+            usbIn = c2hIn,
+            usbOut = h2cOut,
+            streamHandler = { inStream, outStream, setTimeout ->
+                server.handleStream(inStream, outStream, "usb-aoa", setTimeout)
+            },
+        )
+        val clientBridge = UsbTunnelClientBridge(
+            usbIn = h2cIn,
+            usbOut = c2hOut,
+        )
+        hostBridge.start()
+        clientBridge.start()
+
+        val base = "http://127.0.0.1:${clientBridge.localPort}"
+        try {
+            val infoConn = (URL("$base/api/v1/info").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 3_000
+                readTimeout = 3_000
+            }
+            assertEquals(200, infoConn.responseCode)
+            val info = DiscoveryProtocol.json.decodeFromString<TvDeviceInfo>(
+                infoConn.inputStream.bufferedReader().use { it.readText() },
+            )
+            assertEquals("preview-tv", info.deviceId)
+
+            val payload = ByteArray(32 * 1024) { (it % 127).toByte() }
+            val uploadConn = (URL("$base/api/v1/albums/DirectUSB/upload?name=direct.jpg&mime=image%2Fjpeg&mode=append")
+                .openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                setFixedLengthStreamingMode(payload.size)
+                setRequestProperty("Content-Type", "image/jpeg")
+            }
+            uploadConn.outputStream.use { it.write(payload) }
+            assertEquals(200, uploadConn.responseCode)
+            assertEquals(1, store.listPhotos("DirectUSB").size)
+        } finally {
+            clientBridge.close()
+            hostBridge.close()
+            server.close()
+        }
+    }
+
+    @Test
+    fun idleUsbKeepAliveStreamReclaimsAfterTimeout() {
+        val store = PreviewAlbumStore()
+        val server = StreamingHttpServer(port = 0, store = store, keepAliveIdleTimeoutMs = 150)
+
+        val c2hOut = PipedOutputStream()
+        val c2hIn = PipedInputStream(c2hOut, 64 * 1024)
+        val h2cOut = PipedOutputStream()
+        val h2cIn = PipedInputStream(h2cOut, 64 * 1024)
+
+        val hostBridge = UsbTunnelHostBridge(
+            usbIn = c2hIn,
+            usbOut = h2cOut,
+            streamHandler = { inStream, outStream, setTimeout ->
+                server.handleStream(inStream, outStream, "usb-aoa", setTimeout)
+            },
+        )
+        val clientBridge = UsbTunnelClientBridge(
+            usbIn = h2cIn,
+            usbOut = c2hOut,
+        )
+        hostBridge.start()
+        clientBridge.start()
+
+        try {
+            java.net.Socket().use { socket ->
+                socket.connect(java.net.InetSocketAddress("127.0.0.1", clientBridge.localPort), 2_000)
+                socket.soTimeout = 2_000
+                val req = "GET /api/v1/info HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                    .toByteArray(Charsets.ISO_8859_1)
+                socket.getOutputStream().write(req)
+                socket.getOutputStream().flush()
+
+                val input = socket.getInputStream()
+                val headerBuf = ByteArrayOutputStream()
+                while (!headerBuf.toString("ISO-8859-1").contains("\r\n\r\n")) {
+                    val b = input.read()
+                    if (b < 0) break
+                    headerBuf.write(b)
+                }
+                val header = headerBuf.toString("ISO-8859-1")
+                assertTrue(header.startsWith("HTTP/1.1 200"))
+                val len = header.lineSequence()
+                    .firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
+                    ?.substringAfter(':')
+                    ?.trim()
+                    ?.toInt()
+                    ?: 0
+                val body = ByteArray(len)
+                var read = 0
+                while (read < len) {
+                    val n = input.read(body, read, len - read)
+                    if (n < 0) break
+                    read += n
+                }
+                assertEquals(len, read)
+
+                // After idle timeout (~150ms), hostBridge closes the USB session -> client socket sees EOF (-1)
+                assertEquals(-1, input.read())
+            }
+        } finally {
+            clientBridge.close()
+            hostBridge.close()
+            server.close()
+        }
+    }
 }

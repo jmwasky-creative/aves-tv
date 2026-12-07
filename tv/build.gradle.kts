@@ -36,7 +36,12 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             if (keystorePropertiesFile.exists()) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -52,18 +57,25 @@ android {
         jvmTarget = "17"
     }
 
-    sourceSets.named("main") {
-        assets.srcDir(rootProject.file("web"))
+    sourceSets {
+        getByName("main") {
+            assets.srcDirs(layout.buildDirectory.dir("generated/tvWebAssets"))
+        }
     }
+}
+
+val prepareTvWebAssets by tasks.registering(Sync::class) {
+    from(rootProject.file("web")) {
+        include("tv.html", "app.css", "api.js")
+    }
+    into(layout.buildDirectory.dir("generated/tvWebAssets"))
+}
+
+tasks.matching { it.name == "preBuild" || it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
+    dependsOn(prepareTvWebAssets)
 }
 
 dependencies {
     implementation(project(":protocol"))
-    implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.appcompat)
-    implementation(libs.androidx.activity.ktx)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation(libs.google.material)
     testImplementation(libs.junit)
 }

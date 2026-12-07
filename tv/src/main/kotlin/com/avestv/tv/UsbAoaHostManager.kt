@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
@@ -12,42 +13,48 @@ import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.os.Build
-import androidx.core.content.ContextCompat
+import android.os.Handler
+import android.os.Looper
 import com.avestv.protocol.DebugLogStore
 import com.avestv.protocol.UsbAoaProtocol
 import com.avestv.protocol.UsbTunnelHostBridge
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Manages TV-side USB Host (AOA 2.0) discovery and connection.
- * When a phone is plugged into the TV's USB port, performs the AOA handshake
- * to switch the phone into Accessory mode and bridges USB traffic to the local HTTP server.
+ * Event-driven TV-side USB Host (AOA 2.0) discovery and connection manager.
+ * Zero background polling when idle; only runs a bounded retry window right after sending AOA CMD_START.
  */
 class UsbAoaHostManager(
     context: Context,
     private val targetHttpPortProvider: () -> Int,
     private val logStore: DebugLogStore? = null,
+    private val streamHandler: ((InputStream, OutputStream, (Int) -> Unit) -> Unit)? = null,
     private val onStateChanged: (connected: Boolean, statusText: String) -> Unit,
 ) {
     private val appContext = context.applicationContext
-    private val usbManager = appContext.getSystemService(Context.USB_SERVICE) as? UsbManager
+    private val hasUsbHostFeature = appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_USB_HOST)
+    private val usbManager = if (hasUsbHostFeature) appContext.getSystemService(Context.USB_SERVICE) as? UsbManager else null
     private val actionPermission = "${appContext.packageName}.USB_HOST_PERMISSION"
     private val started = AtomicBoolean(false)
     private val lock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var executor: ScheduledExecutorService? = null
+    private var executor: ThreadPoolExecutor? = null
     private var activeDeviceId: Int? = null
     private var activeConnection: UsbDeviceConnection? = null
     private var activeInterface: UsbInterface? = null
+    private var activeSessionFlag: AtomicBoolean? = null
     private var hostBridge: UsbTunnelHostBridge? = null
     private val permissionRequestedIds = HashSet<Int>()
+    private val unsupportedDeviceIds = HashSet<Int>()
     private val lastHandshakeAttemptMs = HashMap<Int, Long>()
+    private var aoaRescanRunnable: Runnable? = null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
@@ -73,7 +80,11 @@ class UsbAoaHostManager(
                 }
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     if (device != null) {
-                        synchronized(lock) { permissionRequestedIds.remove(device.deviceId) }
+                        synchronized(lock) {
+                            permissionRequestedIds.remove(device.deviceId)
+                            unsupportedDeviceIds.remove(device.deviceId)
+                            lastHandshakeAttemptMs.remove(device.deviceId)
+                        }
                         if (synchronized(lock) { activeDeviceId == device.deviceId }) {
                             logStore?.info("USB", "USB device detached: ${device.deviceName}")
                             closeSession("等待手机通过 USB 接入")
@@ -85,47 +96,50 @@ class UsbAoaHostManager(
     }
 
     fun start() {
-        if (!started.compareAndSet(false, true)) return
-        val scheduler = Executors.newSingleThreadScheduledExecutor { r ->
-            Thread(r, "avestv-usb-host-mgr").apply { isDaemon = true }
+        if (!hasUsbHostFeature || usbManager == null) {
+            onStateChanged(false, "当前设备未启用 USB Host")
+            return
         }
-        executor = scheduler
-        ContextCompat.registerReceiver(
-            appContext,
-            receiver,
-            IntentFilter(actionPermission),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
+        if (!started.compareAndSet(false, true)) return
+        val pool = ThreadPoolExecutor(
+            1,
+            1,
+            10L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(),
+        ) { r ->
+            Thread(r, "avestv-usb-host-mgr").apply { isDaemon = true }
+        }.apply {
+            allowCoreThreadTimeOut(true)
+        }
+        executor = pool
+        registerReceiverCompat(receiver, IntentFilter(actionPermission), exported = false)
         val attachFilter = IntentFilter().apply {
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
         }
-        ContextCompat.registerReceiver(
-            appContext,
-            receiver,
-            attachFilter,
-            ContextCompat.RECEIVER_EXPORTED,
-        )
+        registerReceiverCompat(receiver, attachFilter, exported = true)
         onStateChanged(false, "等待手机通过 USB 接入")
         scanExistingDevices()
-        scheduler.scheduleWithFixedDelay(
-            {
-                if (started.get() && synchronized(lock) { hostBridge == null }) {
-                    runCatching { scanExistingDevices() }
-                }
-            },
-            3,
-            3,
-            TimeUnit.SECONDS,
-        )
     }
 
     fun stop() {
         if (!started.compareAndSet(true, false)) return
+        cancelBoundedRescan()
         runCatching { appContext.unregisterReceiver(receiver) }
         closeSession("等待手机通过 USB 接入")
         executor?.shutdownNow()
         executor = null
+    }
+
+    private fun registerReceiverCompat(receiver: BroadcastReceiver, filter: IntentFilter, exported: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val flag = if (exported) Context.RECEIVER_EXPORTED else Context.RECEIVER_NOT_EXPORTED
+            appContext.registerReceiver(receiver, filter, flag)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            appContext.registerReceiver(receiver, filter)
+        }
     }
 
     private fun scanExistingDevices() {
@@ -137,24 +151,25 @@ class UsbAoaHostManager(
     private fun dispatchInspect(device: UsbDevice) {
         if (!started.get()) return
         if (!isCandidatePhone(device)) return
+        if (synchronized(lock) { device.deviceId in unsupportedDeviceIds }) return
         executor?.execute {
             runCatching { inspectDevice(device) }
         }
     }
 
     private fun isCandidatePhone(device: UsbDevice): Boolean {
-        if (UsbAoaProtocol.isAccessoryDevice(device.vendorId, device.productId)) return true
-        if (device.deviceClass == UsbConstants.USB_CLASS_HUB) return false
-        return device.deviceClass == UsbConstants.USB_CLASS_PER_INTERFACE ||
-            device.deviceClass == UsbConstants.USB_CLASS_VENDOR_SPEC ||
-            device.deviceClass == UsbConstants.USB_CLASS_MISC ||
-            device.deviceClass == UsbConstants.USB_CLASS_STILL_IMAGE
+        val ifaceClasses = ArrayList<Int>(device.interfaceCount)
+        for (i in 0 until device.interfaceCount) {
+            ifaceClasses.add(device.getInterface(i).interfaceClass)
+        }
+        return isCandidateUsbDevice(device.vendorId, device.productId, device.deviceClass, ifaceClasses)
     }
 
     private fun inspectDevice(device: UsbDevice) {
         val manager = usbManager ?: return
         synchronized(lock) {
             if (hostBridge != null && activeDeviceId == device.deviceId) return
+            if (device.deviceId in unsupportedDeviceIds) return
         }
         if (!manager.hasPermission(device)) {
             synchronized(lock) {
@@ -169,6 +184,7 @@ class UsbAoaHostManager(
         }
 
         if (UsbAoaProtocol.isAccessoryDevice(device.vendorId, device.productId)) {
+            cancelBoundedRescan()
             openAccessorySession(device)
         } else {
             val now = System.currentTimeMillis()
@@ -199,9 +215,15 @@ class UsbAoaHostManager(
                 2,
                 1_500,
             )
-            if (readLen < 2) return
+            if (readLen < 2) {
+                synchronized(lock) { unsupportedDeviceIds.add(device.deviceId) }
+                return
+            }
             val protocol = (protoBuf[0].toInt() and 0xFF) or ((protoBuf[1].toInt() and 0xFF) shl 8)
-            if (protocol < 1) return
+            if (protocol < 1) {
+                synchronized(lock) { unsupportedDeviceIds.add(device.deviceId) }
+                return
+            }
 
             sendString(conn, UsbAoaProtocol.STR_MANUFACTURER, UsbAoaProtocol.MANUFACTURER)
             sendString(conn, UsbAoaProtocol.STR_MODEL, UsbAoaProtocol.MODEL)
@@ -222,12 +244,36 @@ class UsbAoaHostManager(
             if (startedRes >= 0) {
                 logStore?.info("USB", "AOA handshake sent (proto=$protocol), waiting for phone re-enumeration")
                 onStateChanged(false, "正在建立 USB 直连...")
+                scheduleBoundedRescan()
             } else {
                 logStore?.warn("USB", "AOA CMD_START failed ($startedRes)")
             }
         } finally {
             runCatching { conn.close() }
         }
+    }
+
+    private fun scheduleBoundedRescan() {
+        cancelBoundedRescan()
+        val delays = longArrayOf(500L, 1_000L, 2_000L, 3_000L)
+        var step = 0
+        val task = object : Runnable {
+            override fun run() {
+                if (!started.get() || synchronized(lock) { hostBridge != null }) return
+                scanExistingDevices()
+                if (step < delays.size) {
+                    val delay = delays[step++]
+                    mainHandler.postDelayed(this, delay)
+                }
+            }
+        }
+        aoaRescanRunnable = task
+        mainHandler.postDelayed(task, delays[step++])
+    }
+
+    private fun cancelBoundedRescan() {
+        aoaRescanRunnable?.let { mainHandler.removeCallbacks(it) }
+        aoaRescanRunnable = null
     }
 
     private fun sendString(conn: UsbDeviceConnection, index: Int, value: String) {
@@ -270,33 +316,36 @@ class UsbAoaHostManager(
         val usbIn = UsbBulkInputStream(
             conn = conn,
             endpoint = inEp,
-            isAlive = {
-                started.get() && sessionOpen.get() &&
-                    runCatching { manager.deviceList.values.any { it.deviceId == device.deviceId } }.getOrDefault(false)
+            isFastAlive = { started.get() && sessionOpen.get() },
+            isDevicePresent = {
+                runCatching { manager.deviceList.values.any { it.deviceId == device.deviceId } }.getOrDefault(false)
             },
         )
         val usbOut = UsbBulkOutputStream(conn, outEp, sessionOpen)
 
-        val bridge = UsbTunnelHostBridge(
-            usbIn = usbIn,
-            usbOut = usbOut,
-            targetPort = targetHttpPortProvider(),
-            onClosed = {
-                sessionOpen.set(false)
-                closeSession("等待手机通过 USB 接入")
-            },
-        )
+        val onClosed: () -> Unit = {
+            sessionOpen.set(false)
+            closeSession("等待手机通过 USB 接入")
+        }
+        val directHandler = streamHandler
+        val bridge = if (directHandler != null) {
+            UsbTunnelHostBridge(usbIn = usbIn, usbOut = usbOut, streamHandler = directHandler, onClosed = onClosed)
+        } else {
+            UsbTunnelHostBridge(usbIn = usbIn, usbOut = usbOut, targetPort = targetHttpPortProvider(), onClosed = onClosed)
+        }
 
         synchronized(lock) {
             closeLocked()
             activeDeviceId = device.deviceId
             activeConnection = conn
             activeInterface = chosenIface
+            activeSessionFlag = sessionOpen
             hostBridge = bridge
         }
 
         bridge.start()
-        logStore?.info("USB", "AOA host bridge started for ${device.deviceName} -> 127.0.0.1:${targetHttpPortProvider()}")
+        val targetLabel = if (directHandler != null) "in-process HTTP" else "127.0.0.1:${targetHttpPortProvider()}"
+        logStore?.info("USB", "AOA host bridge started for ${device.deviceName} -> $targetLabel")
         onStateChanged(true, "已通过 USB 直连手机")
     }
 
@@ -312,6 +361,8 @@ class UsbAoaHostManager(
     }
 
     private fun closeLocked() {
+        activeSessionFlag?.set(false)
+        activeSessionFlag = null
         runCatching { hostBridge?.close() }
         hostBridge = null
         val iface = activeInterface
@@ -336,7 +387,8 @@ class UsbAoaHostManager(
     private class UsbBulkInputStream(
         private val conn: UsbDeviceConnection,
         private val endpoint: UsbEndpoint,
-        private val isAlive: () -> Boolean,
+        private val isFastAlive: () -> Boolean,
+        private val isDevicePresent: () -> Boolean,
     ) : InputStream() {
         private val packetBuf = ByteArray(UsbAoaProtocol.MAX_USB_PACKET)
         private var pos = 0
@@ -358,12 +410,15 @@ class UsbAoaHostManager(
 
         private fun ensureBuffered(): Boolean {
             if (pos < limit) return true
-            while (isAlive()) {
+            while (isFastAlive()) {
                 val n = conn.bulkTransfer(endpoint, packetBuf, packetBuf.size, 2_000)
                 if (n > 0) {
                     pos = 0
                     limit = n
                     return true
+                }
+                if (n < 0 && !isDevicePresent()) {
+                    return false
                 }
             }
             return false
@@ -385,12 +440,38 @@ class UsbAoaHostManager(
             while (remaining > 0) {
                 if (!sessionOpen.get()) throw IOException("USB session closed")
                 val chunk = minOf(remaining, UsbAoaProtocol.MAX_USB_PACKET)
-                val payload = if (offset == 0 && chunk == b.size) b else b.copyOfRange(offset, offset + chunk)
-                val sent = conn.bulkTransfer(endpoint, payload, chunk, 5_000)
+                val sent = conn.bulkTransfer(endpoint, b, offset, chunk, 5_000)
                 if (sent < 0) throw IOException("USB bulk write failed ($sent)")
                 offset += sent
                 remaining -= sent
             }
+        }
+    }
+
+    companion object {
+        internal fun isCandidateUsbDevice(
+            vendorId: Int,
+            productId: Int,
+            deviceClass: Int,
+            interfaceClasses: List<Int>,
+        ): Boolean {
+            if (UsbAoaProtocol.isAccessoryDevice(vendorId, productId)) return true
+            if (deviceClass == UsbConstants.USB_CLASS_HUB) return false
+            if (interfaceClasses.isNotEmpty() && interfaceClasses.all { cls ->
+                    cls == UsbConstants.USB_CLASS_HID ||
+                        cls == UsbConstants.USB_CLASS_MASS_STORAGE ||
+                        cls == UsbConstants.USB_CLASS_AUDIO ||
+                        cls == UsbConstants.USB_CLASS_VIDEO ||
+                        cls == UsbConstants.USB_CLASS_PRINTER ||
+                        cls == UsbConstants.USB_CLASS_HUB
+                }
+            ) {
+                return false
+            }
+            return deviceClass == UsbConstants.USB_CLASS_PER_INTERFACE ||
+                deviceClass == UsbConstants.USB_CLASS_VENDOR_SPEC ||
+                deviceClass == UsbConstants.USB_CLASS_MISC ||
+                deviceClass == UsbConstants.USB_CLASS_STILL_IMAGE
         }
     }
 }

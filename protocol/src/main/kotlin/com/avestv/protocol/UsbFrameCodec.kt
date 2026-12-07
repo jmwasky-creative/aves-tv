@@ -36,6 +36,7 @@ data class UsbFrame(
 object UsbFrameCodec {
     const val HEADER_SIZE = 12
     const val MAX_PAYLOAD_BYTES = 16_000
+    const val MAX_FRAME_BYTES = HEADER_SIZE + MAX_PAYLOAD_BYTES
 
     private const val MAGIC_0: Byte = 0x41 // 'A'
     private const val MAGIC_1: Byte = 0x56 // 'V'
@@ -49,38 +50,49 @@ object UsbFrameCodec {
     const val TYPE_PONG: Byte = 6
 
     fun writeFrame(output: OutputStream, frame: UsbFrame) {
-        val len = frame.payload.size
-        require(len <= MAX_PAYLOAD_BYTES) { "Frame payload $len exceeds $MAX_PAYLOAD_BYTES" }
-        val packet = ByteArray(HEADER_SIZE + len)
-        packet[0] = MAGIC_0
-        packet[1] = MAGIC_1
-        packet[2] = PROTOCOL_VERSION
-        packet[3] = frame.type
-        putInt(packet, 4, frame.streamId)
-        putInt(packet, 8, len)
-        if (len > 0) {
-            System.arraycopy(frame.payload, 0, packet, HEADER_SIZE, len)
+        val scratch = ByteArray(HEADER_SIZE + frame.payload.size)
+        writeFrame(output, frame.type, frame.streamId, frame.payload, 0, frame.payload.size, scratch)
+    }
+
+    fun writeFrame(
+        output: OutputStream,
+        type: Byte,
+        streamId: Int,
+        payload: ByteArray,
+        offset: Int,
+        length: Int,
+        scratchPacket: ByteArray,
+    ) {
+        require(length in 0..MAX_PAYLOAD_BYTES) { "Frame payload $length exceeds $MAX_PAYLOAD_BYTES" }
+        require(scratchPacket.size >= HEADER_SIZE + length) { "Scratch buffer too small" }
+        scratchPacket[0] = MAGIC_0
+        scratchPacket[1] = MAGIC_1
+        scratchPacket[2] = PROTOCOL_VERSION
+        scratchPacket[3] = type
+        putInt(scratchPacket, 4, streamId)
+        putInt(scratchPacket, 8, length)
+        if (length > 0) {
+            System.arraycopy(payload, offset, scratchPacket, HEADER_SIZE, length)
         }
-        output.write(packet)
+        output.write(scratchPacket, 0, HEADER_SIZE + length)
         output.flush()
     }
 
-    fun readFrame(input: InputStream): UsbFrame? {
-        val header = ByteArray(HEADER_SIZE)
+    fun readFrame(input: InputStream, headerBuf: ByteArray = ByteArray(HEADER_SIZE)): UsbFrame? {
         val first = input.read()
         if (first == -1) return null
-        header[0] = first.toByte()
-        readFully(input, header, 1, HEADER_SIZE - 1)
+        headerBuf[0] = first.toByte()
+        readFully(input, headerBuf, 1, HEADER_SIZE - 1)
 
-        if (header[0] != MAGIC_0 || header[1] != MAGIC_1) {
+        if (headerBuf[0] != MAGIC_0 || headerBuf[1] != MAGIC_1) {
             throw IOException("Invalid USB frame magic")
         }
-        if (header[2] != PROTOCOL_VERSION) {
-            throw IOException("Unsupported USB frame version: ${header[2]}")
+        if (headerBuf[2] != PROTOCOL_VERSION) {
+            throw IOException("Unsupported USB frame version: ${headerBuf[2]}")
         }
-        val type = header[3]
-        val streamId = getInt(header, 4)
-        val length = getInt(header, 8)
+        val type = headerBuf[3]
+        val streamId = getInt(headerBuf, 4)
+        val length = getInt(headerBuf, 8)
         if (length < 0 || length > MAX_PAYLOAD_BYTES) {
             throw IOException("Invalid USB frame length: $length")
         }

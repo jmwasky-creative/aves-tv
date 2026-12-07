@@ -409,6 +409,130 @@ class StreamingHttpServerTest {
         return out.toString(StandardCharsets.UTF_8.name())
     }
 
+    @Test
+    fun keepAliveReusesSingleConnection() {
+        val shortIdleStore = DebugLogStore()
+        val fastIdleServer = StreamingHttpServer(
+            port = 0,
+            store = store,
+            logStore = shortIdleStore,
+            keepAliveIdleTimeoutMs = 150,
+        )
+        fastIdleServer.start()
+        try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("127.0.0.1", fastIdleServer.boundPort), 2_000)
+                socket.soTimeout = 2_000
+                val out = socket.getOutputStream()
+                val input = socket.getInputStream()
+
+                val req = "GET /api/v1/info HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                    .toByteArray(StandardCharsets.ISO_8859_1)
+
+                out.write(req)
+                out.flush()
+                val resp1 = readHttpMessage(input)
+                assertTrue(resp1.startsWith("HTTP/1.1 200"))
+                assertTrue(resp1.contains("协议测试电视"))
+
+                out.write(req)
+                out.flush()
+                val resp2 = readHttpMessage(input)
+                assertTrue(resp2.startsWith("HTTP/1.1 200"))
+                assertTrue(resp2.contains("协议测试电视"))
+
+                // Idle Keep-Alive connection should be closed by server after ~150ms
+                assertEquals(-1, input.read())
+            }
+        } finally {
+            fastIdleServer.close()
+        }
+    }
+
+    @Test
+    fun thumbnailReturnsEtag304AndSkipsInfoLogSpam() {
+        val logStore = DebugLogStore()
+        val loggedServer = StreamingHttpServer(port = 0, store = store, logStore = logStore)
+        loggedServer.start()
+        try {
+            val uploadResp = requestRaw(
+                port = loggedServer.boundPort,
+                method = "POST",
+                path = "/api/v1/albums/A/upload?name=t.jpg&mime=image/jpeg",
+                body = byteArrayOf(1, 2, 3, 4),
+            )
+            assertEquals(200, statusOf(uploadResp))
+            val uploaded = DiscoveryProtocol.json.decodeFromString<UploadResult>(bodyOf(uploadResp))
+            val encodedId = java.net.URLEncoder.encode(uploaded.photo.id, "UTF-8").replace("+", "%20")
+            val thumbPath = "/api/v1/photos/$encodedId/thumb"
+
+            val firstResp = requestRaw(loggedServer.boundPort, "GET", thumbPath)
+            assertEquals(200, statusOf(firstResp))
+            val etag = firstResp.lineSequence()
+                .firstOrNull { it.startsWith("ETag:", ignoreCase = true) }
+                ?.substringAfter(':')
+                ?.trim()
+            assertNotNull(etag)
+
+            val secondResp = requestRaw(
+                port = loggedServer.boundPort,
+                method = "GET",
+                path = thumbPath,
+                extraHeaders = mapOf("If-None-Match" to etag!!),
+            )
+            assertEquals(304, statusOf(secondResp))
+            assertTrue(
+                logStore.entries().none { it.tag == "HTTP" && it.level == "INFO" && it.message.contains("/thumb") },
+            )
+        } finally {
+            loggedServer.close()
+        }
+    }
+
+    private fun readHttpMessage(input: InputStream): String {
+        val headerText = readUntil(input, "\r\n\r\n")
+        val contentLength = headerText.lineSequence()
+            .firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
+            ?.substringAfter(':')
+            ?.trim()
+            ?.toIntOrNull()
+            ?: 0
+        val body = ByteArray(contentLength)
+        var read = 0
+        while (read < contentLength) {
+            val n = input.read(body, read, contentLength - read)
+            if (n < 0) break
+            read += n
+        }
+        return headerText + String(body, 0, read, StandardCharsets.UTF_8)
+    }
+
+    private fun requestRaw(
+        port: Int,
+        method: String,
+        path: String,
+        body: ByteArray? = null,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): String {
+        val header = buildString {
+            append(method).append(' ').append(path).append(" HTTP/1.1\r\n")
+            append("Host: 127.0.0.1:").append(port).append("\r\n")
+            extraHeaders.forEach { (k, v) -> append(k).append(": ").append(v).append("\r\n") }
+            if (body != null) {
+                append("Content-Type: image/jpeg\r\n")
+                append("Content-Length: ").append(body.size).append("\r\n")
+            }
+            append("Connection: close\r\n\r\n")
+        }.toByteArray(StandardCharsets.ISO_8859_1)
+        return Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1", port), 2_000)
+            socket.soTimeout = 3_000
+            socket.getOutputStream().write(header + (body ?: ByteArray(0)))
+            socket.getOutputStream().flush()
+            readEof(socket.getInputStream())
+        }
+    }
+
     private fun readEof(input: InputStream): String {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(4096)
