@@ -443,6 +443,93 @@ button:disabled {
   gap: 0.55em;
 }
 
+.tv .tv-hero {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: clamp(16px, 2.5vw, 36px);
+}
+
+.tv .tv-info {
+  flex: 1 1 22rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55em;
+}
+
+.tv .tv-qr-card {
+  flex: 0 0 auto;
+  width: clamp(180px, 20vw, 270px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+
+.tv .tv-qr-title {
+  margin: 0;
+  font-size: clamp(15px, 1.5vw, 22px);
+  font-weight: 700;
+}
+
+.tv .tv-qr-sub {
+  margin: 0;
+  color: var(--muted);
+  font-size: clamp(12px, 1.15vw, 16px);
+}
+
+.tv .tv-qr-box {
+  width: 100%;
+  aspect-ratio: 1;
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 14px;
+  padding: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tv .tv-qr-box svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.tv .tv-qr-empty {
+  font-size: clamp(12px, 1.1vw, 15px);
+  color: #475569;
+  line-height: 1.4;
+}
+
+.tv .tv-qr-url {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: clamp(11px, 1.05vw, 15px);
+  color: var(--focus);
+  word-break: break-all;
+}
+
+.tv .tv-qr-switch {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 2px solid var(--stroke);
+  background: var(--button);
+  color: var(--text);
+  font-size: clamp(12px, 1.1vw, 16px);
+}
+
+.tv .tv-qr-switch:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: 2px;
+  background: var(--focus);
+  color: #0b1220;
+  border-color: #ffffff;
+}
+
 .tv .stat {
   margin: 0;
   font-size: clamp(16px, 1.8vw, 28px);

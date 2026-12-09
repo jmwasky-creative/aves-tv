@@ -258,13 +258,13 @@ class TvMainActivity : Activity() {
         val running = bundle.getBoolean(TvServiceProtocol.KEY_RUNNING, false)
         val deviceName = bundle.getString(TvServiceProtocol.KEY_DEVICE_NAME) ?: latestDeviceName
         latestDeviceName = deviceName
-        val ips = bundle.getStringArrayList(TvServiceProtocol.KEY_LOCAL_IPS).orEmpty()
+        val ips = bundle.getStringArray(TvServiceProtocol.KEY_LOCAL_IPS)?.toList().orEmpty()
         val port = bundle.getInt(TvServiceProtocol.KEY_HTTP_PORT, 53319)
         val albumCount = bundle.getInt(TvServiceProtocol.KEY_ALBUM_COUNT, 0)
         val totalPhotos = bundle.getInt(TvServiceProtocol.KEY_TOTAL_PHOTOS, 0)
-        val albumNames = bundle.getStringArrayList(TvServiceProtocol.KEY_ALBUM_NAMES).orEmpty()
+        val albumNames = bundle.getStringArray(TvServiceProtocol.KEY_ALBUM_NAMES)?.toList().orEmpty()
         latestFirstAlbumName = albumNames.firstOrNull()
-        val albumCounts = bundle.getIntegerArrayList(TvServiceProtocol.KEY_ALBUM_COUNTS).orEmpty()
+        val albumCounts = bundle.getIntArray(TvServiceProtocol.KEY_ALBUM_COUNTS)?.toList().orEmpty()
         val freeBytes = bundle.getLong(TvServiceProtocol.KEY_FREE_BYTES, 0L)
         val lastEvent = bundle.getString(TvServiceProtocol.KEY_LAST_EVENT) ?: "等待手机推送"
         val autoStart = bundle.getBoolean(TvServiceProtocol.KEY_AUTO_START, latestAutoStart)
@@ -289,6 +289,9 @@ class TvMainActivity : Activity() {
                 },
             )
         }
+        val lanUrls = JSONArray().apply {
+            ips.forEach { ip -> put("http://$ip:$port/") }
+        }
         return JSONObject().apply {
             put("running", running)
             put("statusText", if (running) "运行中 · 自动可发现" else "启动中...")
@@ -297,6 +300,7 @@ class TvMainActivity : Activity() {
             put("totalPhotos", totalPhotos)
             put("freeBytes", freeBytes)
             put("ipText", ipText)
+            put("lanUrls", lanUrls)
             put("usbConnected", usbConnected)
             put("usbStatusText", usbStatusText)
             put("lastEvent", lastEvent)
@@ -315,6 +319,7 @@ class TvMainActivity : Activity() {
         put("totalPhotos", 0)
         put("freeBytes", 0L)
         put("ipText", "正在获取局域网地址...")
+        put("lanUrls", JSONArray())
         put("usbConnected", false)
         put("usbStatusText", "等待手机通过 USB 接入")
         put("lastEvent", "正在连接后台服务...")

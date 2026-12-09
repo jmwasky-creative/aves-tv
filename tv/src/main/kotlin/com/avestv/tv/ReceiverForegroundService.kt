@@ -322,6 +322,7 @@ class ReceiverForegroundService : Service() {
                     },
                     logStore = logger,
                     onActivity = { onTransferActivity() },
+                    staticResourceProvider = { relPath -> readWebUploadAsset(relPath) },
                 )
                 server.start()
                 httpServer = server
@@ -675,6 +676,11 @@ class ReceiverForegroundService : Service() {
         return sb.toString()
     }
 
+    private fun readWebUploadAsset(relPath: String): ByteArray? {
+        val assetName = mapWebUploadAssetPath(relPath) ?: return null
+        return runCatching { applicationContext.assets.open(assetName).use { it.readBytes() } }.getOrNull()
+    }
+
     private fun detectLocalLanIpv4s(): List<String> = runCatching {
         val result = mutableListOf<String>()
         val ifaces = NetworkInterface.getNetworkInterfaces() ?: return emptyList()
@@ -687,7 +693,7 @@ class ReceiverForegroundService : Service() {
                 }
             }
         }
-        result.distinct()
+        sortPreferredLanIpv4s(result)
     }.getOrDefault(emptyList())
 
     private fun ensureNotificationChannel() {
@@ -712,6 +718,27 @@ class ReceiverForegroundService : Service() {
         const val ACTION_START = "com.avestv.tv.ACTION_START"
         const val ACTION_REFRESH = "com.avestv.tv.ACTION_REFRESH"
         const val ACTION_STOP = "com.avestv.tv.ACTION_STOP"
+
+        internal fun mapWebUploadAssetPath(relPath: String): String? = when (relPath) {
+            "", "index.html", "phone.html" -> "phone.html"
+            "app.css" -> "app.css"
+            "api.js" -> "api.js"
+            else -> null
+        }
+
+        internal fun sortPreferredLanIpv4s(ips: Iterable<String>): List<String> = ips
+            .distinct()
+            .sortedBy { ip ->
+                when {
+                    ip.startsWith("192.168.") -> 0
+                    ip.startsWith("10.") -> 1
+                    ip.startsWith("172.") -> {
+                        val second = ip.substringAfter("172.").substringBefore('.').toIntOrNull() ?: -1
+                        if (second in 16..31) 2 else 3
+                    }
+                    else -> 3
+                }
+            }
 
         fun start(context: Context) {
             val intent = Intent(context, ReceiverForegroundService::class.java).apply {
