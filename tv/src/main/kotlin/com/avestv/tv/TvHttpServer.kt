@@ -16,6 +16,7 @@ class TvHttpServer(
     usbStatusProvider: (() -> UsbLinkStatus)? = null,
     logStore: DebugLogStore? = null,
     onActivity: (() -> Unit)? = null,
+    staticResourceProvider: ((String) -> ByteArray?)? = null,
 ) : Closeable {
 
     private val engine = StreamingHttpServer(
@@ -25,6 +26,7 @@ class TvHttpServer(
         usbStatusProvider = usbStatusProvider,
         logStore = logStore,
         onActivity = onActivity,
+        staticResourceProvider = staticResourceProvider,
     )
 
     val boundPort: Int

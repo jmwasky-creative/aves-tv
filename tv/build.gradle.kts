@@ -66,7 +66,7 @@ android {
 
 val prepareTvWebAssets by tasks.registering(Sync::class) {
     from(rootProject.file("web")) {
-        include("tv.html", "app.css", "api.js")
+        include("tv.html", "phone.html", "app.css", "api.js", "qr.js")
     }
     into(layout.buildDirectory.dir("generated/tvWebAssets"))
 }

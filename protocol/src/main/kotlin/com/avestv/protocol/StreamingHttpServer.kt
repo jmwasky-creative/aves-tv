@@ -37,6 +37,7 @@ class StreamingHttpServer(
     private val logStore: DebugLogStore? = null,
     private val onActivity: (() -> Unit)? = null,
     private val keepAliveIdleTimeoutMs: Int = 8_000,
+    private val staticResourceProvider: ((String) -> ByteArray?)? = null,
 ) : Closeable {
 
     private val running = AtomicBoolean(false)
@@ -158,7 +159,7 @@ class StreamingHttpServer(
     ) {
         var isFirstRequest = true
         while (keepRunning()) {
-            val startNs = System.nanoTime()
+            var startNs = System.nanoTime()
             val logState = RequestLogState()
             var method = ""
             var rawTarget = ""
@@ -174,6 +175,7 @@ class StreamingHttpServer(
                     if (!isFirstRequest) return
                     throw SocketTimeoutException("Read timed out")
                 } ?: return
+                startNs = System.nanoTime()
                 isFirstRequest = false
                 if (requestLine.isEmpty()) continue
 
@@ -279,6 +281,19 @@ class StreamingHttpServer(
             return keepAlive
         }
         if (method == "GET" && serveStatic(segments, output, logState, keepAlive)) return keepAlive
+        if (method == "GET" && segments.size == 1 && segments[0] == "favicon.ico") {
+            logState.isStatic = true
+            writeBinary(
+                output,
+                204,
+                "image/x-icon",
+                ByteArray(0),
+                logState,
+                extraHeaders = "Cache-Control: public, max-age=86400\r\n",
+                keepAlive = keepAlive,
+            )
+            return keepAlive
+        }
 
         // /api/v1/...
         if (segments.size < 3 || segments[0] != "api" || segments[1] != "v1") {
@@ -485,31 +500,55 @@ class StreamingHttpServer(
         writeBinary(output, status, "application/json; charset=utf-8", jsonBody.toByteArray(StandardCharsets.UTF_8), logState, keepAlive = keepAlive)
     }
 
+    private fun guessMimeType(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
+        "html" -> "text/html; charset=utf-8"
+        "css" -> "text/css; charset=utf-8"
+        "js" -> "text/javascript; charset=utf-8"
+        "svg" -> "image/svg+xml"
+        "png" -> "image/png"
+        "jpg", "jpeg" -> "image/jpeg"
+        "webp" -> "image/webp"
+        else -> "application/octet-stream"
+    }
+
     private fun serveStatic(
         segments: List<String>,
         output: OutputStream,
         logState: RequestLogState? = null,
         keepAlive: Boolean = false,
     ): Boolean {
-        val root = staticRoot ?: return false
         if (segments.any { it == "." || it == ".." || it.contains('\\') || it.contains('\u0000') }) return false
         val rel = if (segments.isEmpty()) "index.html" else segments.joinToString("/")
-        val rootCanon = runCatching { root.canonicalFile }.getOrNull() ?: return false
-        val file = runCatching { File(rootCanon, rel).canonicalFile }.getOrNull() ?: return false
-        val rootPath = rootCanon.path + File.separator
-        if (!file.path.startsWith(rootPath) || !file.isFile) return false
-        val type = when (file.extension.lowercase()) {
-            "html" -> "text/html; charset=utf-8"
-            "css" -> "text/css; charset=utf-8"
-            "js" -> "text/javascript; charset=utf-8"
-            "svg" -> "image/svg+xml"
-            "png" -> "image/png"
-            "jpg", "jpeg" -> "image/jpeg"
-            "webp" -> "image/webp"
-            else -> "application/octet-stream"
+        val root = staticRoot
+        if (root != null) {
+            val rootCanon = runCatching { root.canonicalFile }.getOrNull() ?: return false
+            val file = runCatching { File(rootCanon, rel).canonicalFile }.getOrNull() ?: return false
+            val rootPath = rootCanon.path + File.separator
+            if (!file.path.startsWith(rootPath) || !file.isFile) return false
+            logState?.isStatic = true
+            writeBinary(
+                output,
+                200,
+                guessMimeType(file.name),
+                file.readBytes(),
+                logState,
+                extraHeaders = "Cache-Control: no-cache\r\n",
+                keepAlive = keepAlive,
+            )
+            return true
         }
+        val provider = staticResourceProvider ?: return false
+        val bytes = provider.invoke(rel) ?: return false
         logState?.isStatic = true
-        writeBinary(output, 200, type, file.readBytes(), logState, keepAlive = keepAlive)
+        writeBinary(
+            output,
+            200,
+            guessMimeType(rel),
+            bytes,
+            logState,
+            extraHeaders = "Cache-Control: no-cache\r\n",
+            keepAlive = keepAlive,
+        )
         return true
     }
 

@@ -117,4 +117,26 @@ class TvOptimizationLogicTest {
             ),
         )
     }
+
+    @Test
+    fun webUploadAssetWhitelistBlocksTvHtmlAndTraversal() {
+        assertEquals("phone.html", ReceiverForegroundService.mapWebUploadAssetPath(""))
+        assertEquals("phone.html", ReceiverForegroundService.mapWebUploadAssetPath("index.html"))
+        assertEquals("phone.html", ReceiverForegroundService.mapWebUploadAssetPath("phone.html"))
+        assertEquals("app.css", ReceiverForegroundService.mapWebUploadAssetPath("app.css"))
+        assertEquals("api.js", ReceiverForegroundService.mapWebUploadAssetPath("api.js"))
+
+        assertNull(ReceiverForegroundService.mapWebUploadAssetPath("tv.html"))
+        assertNull(ReceiverForegroundService.mapWebUploadAssetPath("qr.js"))
+        assertNull(ReceiverForegroundService.mapWebUploadAssetPath("../secret"))
+        assertNull(ReceiverForegroundService.mapWebUploadAssetPath("sub/phone.html"))
+    }
+
+    @Test
+    fun lanIpSortingPrefersCommonHomeSubnets() {
+        val sorted = ReceiverForegroundService.sortPreferredLanIpv4s(
+            listOf("172.16.0.5", "10.0.2.15", "192.168.1.25", "192.168.1.25"),
+        )
+        assertEquals(listOf("192.168.1.25", "10.0.2.15", "172.16.0.5"), sorted)
+    }
 }

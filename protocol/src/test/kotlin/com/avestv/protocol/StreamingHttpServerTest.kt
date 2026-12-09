@@ -489,6 +489,108 @@ class StreamingHttpServerTest {
         }
     }
 
+    @Test
+    fun staticResourceProviderServesWhitelistedAssetsAndBlocksTraversal() {
+        val assetServer = StreamingHttpServer(
+            port = 0,
+            store = store,
+            staticRoot = null,
+            staticResourceProvider = { rel ->
+                when (rel) {
+                    "index.html" -> "<html>phone</html>".toByteArray(StandardCharsets.UTF_8)
+                    "app.css" -> "body{}".toByteArray(StandardCharsets.UTF_8)
+                    "api.js" -> "window.A={}".toByteArray(StandardCharsets.UTF_8)
+                    else -> null
+                }
+            },
+        )
+        assetServer.start()
+        try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("127.0.0.1", assetServer.boundPort), 2_000)
+                socket.soTimeout = 2_000
+                val out = socket.getOutputStream()
+                val input = socket.getInputStream()
+
+                // Reuse a single Keep-Alive socket for /, /app.css, /api.js, /tv.html
+                val reqRoot = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1)
+                out.write(reqRoot)
+                out.flush()
+                val respRoot = readHttpMessage(input)
+                assertTrue(respRoot.startsWith("HTTP/1.1 200"))
+                assertTrue(respRoot.contains("Content-Type: text/html; charset=utf-8", ignoreCase = true))
+                assertTrue(respRoot.contains("Cache-Control: no-cache", ignoreCase = true))
+                assertEquals("<html>phone</html>", bodyOf(respRoot))
+
+                val reqCss = "GET /app.css HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1)
+                out.write(reqCss)
+                out.flush()
+                val respCss = readHttpMessage(input)
+                assertTrue(respCss.startsWith("HTTP/1.1 200"))
+                assertTrue(respCss.contains("Content-Type: text/css; charset=utf-8", ignoreCase = true))
+                assertTrue(respCss.contains("Cache-Control: no-cache", ignoreCase = true))
+                assertEquals("body{}", bodyOf(respCss))
+
+                val reqJs = "GET /api.js HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1)
+                out.write(reqJs)
+                out.flush()
+                val respJs = readHttpMessage(input)
+                assertTrue(respJs.startsWith("HTTP/1.1 200"))
+                assertTrue(respJs.contains("Content-Type: text/javascript; charset=utf-8", ignoreCase = true))
+                assertEquals("window.A={}", bodyOf(respJs))
+
+                val reqTv = "GET /tv.html HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1)
+                out.write(reqTv)
+                out.flush()
+                val respTv = readHttpMessage(input)
+                assertTrue(respTv.startsWith("HTTP/1.1 404"))
+            }
+
+            val traversalResp = requestRaw(assetServer.boundPort, "GET", "/../secret")
+            assertEquals(404, statusOf(traversalResp))
+        } finally {
+            assetServer.close()
+        }
+    }
+
+    @Test
+    fun faviconReturns204WithoutWarnLogAndKeepAliveTimingExcludesIdleWait() {
+        val logStore = DebugLogStore()
+        val loggedServer = StreamingHttpServer(port = 0, store = store, logStore = logStore)
+        loggedServer.start()
+        try {
+            val faviconResp = requestRaw(loggedServer.boundPort, "GET", "/favicon.ico")
+            assertEquals(204, statusOf(faviconResp))
+            assertTrue(faviconResp.contains("Cache-Control: public, max-age=86400", ignoreCase = true))
+            assertTrue(logStore.entries().none { it.message.contains("favicon.ico") })
+
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("127.0.0.1", loggedServer.boundPort), 2_000)
+                socket.soTimeout = 2_000
+                val out = socket.getOutputStream()
+                val input = socket.getInputStream()
+
+                out.write("GET /api/v1/info HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1))
+                out.flush()
+                assertTrue(readHttpMessage(input).startsWith("HTTP/1.1 200"))
+
+                Thread.sleep(250)
+
+                out.write("GET /api/v1/info HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1))
+                out.flush()
+                assertTrue(readHttpMessage(input).startsWith("HTTP/1.1 200"))
+            }
+
+            val lastInfoLog = logStore.entries().last { it.message.contains("GET /api/v1/info -> 200") }
+            val msMatch = Regex("\\((\\d+)ms\\)").find(lastInfoLog.message)
+            assertNotNull(msMatch)
+            val elapsedMs = msMatch!!.groupValues[1].toLong()
+            assertTrue("Expected elapsedMs < 150ms, got ${elapsedMs}ms (${lastInfoLog.message})", elapsedMs < 150L)
+        } finally {
+            loggedServer.close()
+        }
+    }
+
     private fun readHttpMessage(input: InputStream): String {
         val headerText = readUntil(input, "\r\n\r\n")
         val contentLength = headerText.lineSequence()

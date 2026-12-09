@@ -13,6 +13,10 @@
       <p class="lede">自动发现局域网电视并直推照片，电视端原版 Aves 自动同步播放</p>
     </header>
 
+    <section id="wechatBanner" class="banner" hidden>
+      <strong>检测到微信内置浏览器：如选图受限，请点右上角 → 在 Safari / 系统浏览器中打开以获得最佳批量传图体验</strong>
+    </section>
+
     <section class="card" aria-label="连接">
       <div class="row">
         <h2 id="connTitle">正在自动搜索局域网电视...</h2>
@@ -97,6 +101,10 @@
   <script>
     (function () {
       var native = typeof AvesTvNative !== "undefined" ? AvesTvNative : null;
+      var isScanMode = !native && (location.protocol === "http:" || location.protocol === "https:");
+      var isWeChat = /MicroMessenger/i.test(navigator.userAgent || "");
+      var wechatBanner = document.getElementById("wechatBanner");
+      if (wechatBanner && isScanMode && isWeChat) wechatBanner.hidden = false;
       var tvs = [];
       var selected = null;
       var connected = false;
@@ -266,6 +274,10 @@
           : "（未检测到手机局域网 IP，请检查 Wi-Fi）";
         connDetail.textContent = "请确认手机与电视连在同一个 Wi-Fi，或用 USB 数据线直连电视 / 电脑，也可在下方手动输入电视 IP" + ipHint;
         manualBox.hidden = false;
+        if (isScanMode) {
+          toggleManual.hidden = false;
+          rescan.hidden = false;
+        }
         switchTv.hidden = true;
         tvList.hidden = true;
         chips.textContent = "";
@@ -295,6 +307,10 @@
         AvesApi.setBase("http://" + tv.ip + ":" + tv.httpPort);
         if (native) native.remember(tv.deviceId);
         manualBox.hidden = true;
+        if (isScanMode) {
+          toggleManual.hidden = true;
+          rescan.hidden = true;
+        }
         var freeText = formatBytes(tv.freeBytes);
         connTitle.textContent = "已自动连接：" + tv.deviceName;
         connDetail.textContent = tv.discoverySource + " · 相册 " + tv.albumCount + " 个 · 照片 " + tv.totalPhotos + " 张 · 剩余 " + freeText;
@@ -526,7 +542,7 @@
               deviceName: info.deviceName,
               ip: host,
               httpPort: port,
-              discoverySource: "本机预览",
+              discoverySource: isScanMode ? "扫码直连" : "本机预览",
               freeBytes: info.freeBytes || 0,
               albumCount: info.albumCount || 0,
               totalPhotos: info.totalPhotos || 0,
@@ -546,12 +562,44 @@
         }
       }
 
-      function finishBrowserUpload(ok, fail, album, lastError) {
+      async function prepareBrowserUploadFile(file) {
+        if (file.type === "image/gif") return file;
+        var bitmap = null;
+        try {
+          bitmap = await createImageBitmap(file);
+          var maxEdge = 3840;
+          var scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
+          var w = Math.max(1, Math.round(bitmap.width * scale));
+          var h = Math.max(1, Math.round(bitmap.height * scale));
+          var canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          var ctx = canvas.getContext("2d");
+          ctx.drawImage(bitmap, 0, 0, w, h);
+          var blob = await new Promise(function (resolve) {
+            canvas.toBlob(resolve, "image/jpeg", 0.9);
+          });
+          canvas.width = 0;
+          canvas.height = 0;
+          if (!blob) return file;
+          var baseName = (file.name || "photo").replace(/\.[^.]+$/, "");
+          return new File([blob], baseName + ".jpg", {
+            type: "image/jpeg",
+            lastModified: file.lastModified || Date.now(),
+          });
+        } catch (_) {
+          return file;
+        } finally {
+          if (bitmap && typeof bitmap.close === "function") bitmap.close();
+        }
+      }
+
+      function finishBrowserUpload(ok, fail, album, lastError, optimized) {
         uploading = false;
         progress.hidden = true;
         updatePushEnabled();
         if (fail === 0) {
-          var note = native ? "" : "浏览器预览按原文件写入。";
+          var note = native ? "" : (optimized ? "" : "已按原文件写入。");
           setStatus("推送完成：已写入 " + ok + " 张到电视「" + album + "」，原版 Aves 已自动更新" + (note ? " " + note : ""));
         } else {
           setStatus("推送完成：成功 " + ok + " 张，失败 " + fail + " 张（" + (lastError || "网络中断") + "）");
@@ -562,6 +610,7 @@
       function uploadFiles(list) {
         var album = albumName();
         var replace = replaceMode();
+        var shouldOptimize = !native && optimizeOn();
         uploading = true;
         updatePushEnabled();
         progress.hidden = false;
@@ -576,7 +625,10 @@
           chain = chain.then(function () {
             setStatus("正在推送 " + (index + 1) + " / " + list.length + "...");
             var mode = replace && index === 0 ? "replace" : "append";
-            return AvesApi.upload(album, file, mode).then(function () {
+            var preparePromise = shouldOptimize ? prepareBrowserUploadFile(file) : Promise.resolve(file);
+            return preparePromise.then(function (readyFile) {
+              return AvesApi.upload(album, readyFile, mode);
+            }).then(function () {
               ok++;
             }).catch(function (err) {
               fail++;
@@ -587,7 +639,7 @@
           });
         });
         chain.then(function () {
-          finishBrowserUpload(ok, fail, album, lastError);
+          finishBrowserUpload(ok, fail, album, lastError, shouldOptimize);
         });
       }
 

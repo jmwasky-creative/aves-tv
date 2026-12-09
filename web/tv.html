@@ -12,13 +12,24 @@
       <h1>电视相册接收器</h1>
       <p id="badge" class="badge">启动中...</p>
     </header>
-    <section class="panel">
-      <p id="deviceName" class="stat">电视名称：客厅电视</p>
-      <p id="stats" class="stat">已收相册：0 个 · 照片：0 张 · 可用空间：--</p>
-      <p id="network" class="stat">局域网地址（手机自动搜，无需手动填）：正在读取</p>
-      <p id="usbStatus" class="stat">USB 直连：等待手机通过 USB 接入</p>
-      <p id="batteryStatus" class="stat">后台保活：检查中...</p>
-      <p id="event" class="stat">最新动态：等待手机推送</p>
+    <section class="panel tv-hero">
+      <div class="tv-info">
+        <p id="deviceName" class="stat">电视名称：客厅电视</p>
+        <p id="stats" class="stat">已收相册：0 个 · 照片：0 张 · 可用空间：--</p>
+        <p id="network" class="stat">局域网地址（手机自动搜，无需手动填）：正在读取</p>
+        <p id="usbStatus" class="stat">USB 直连：等待手机通过 USB 接入</p>
+        <p id="batteryStatus" class="stat">后台保活：检查中...</p>
+        <p id="event" class="stat">最新动态：等待手机推送</p>
+      </div>
+      <aside class="tv-qr-card" aria-label="手机扫码传图">
+        <p class="tv-qr-title">手机扫码传图</p>
+        <p class="tv-qr-sub">免装 App · 支持 iPhone</p>
+        <div id="qrBox" class="tv-qr-box">
+          <span class="tv-qr-empty">连接 Wi-Fi 或网线后自动生成二维码</span>
+        </div>
+        <p id="qrUrl" class="tv-qr-url">--</p>
+        <button id="qrSwitch" class="tv-qr-switch" type="button" hidden>切换地址 (1/1)</button>
+      </aside>
     </section>
     <section id="albumBar" class="tv-albums" hidden></section>
     <div class="actions">
@@ -38,6 +49,7 @@
     </section>
   </main>
   <script src="api.js"></script>
+  <script src="qr.js"></script>
   <script>
     (function () {
       var native = typeof AvesTvNative !== "undefined" ? AvesTvNative : null;
@@ -61,6 +73,9 @@
       var deviceNameEl = document.getElementById("deviceName");
       var currentName = "客厅电视";
       var currentKeepAlive = true;
+      var currentLanUrls = [];
+      var selectedLanIdx = 0;
+      var lastRenderedQrUrl = "";
 
       function formatBytes(n) {
         if (!n || n <= 0) return "--";
@@ -124,6 +139,11 @@
           }
         }
 
+        var lanUrls = Array.isArray(state.lanUrls) ? state.lanUrls.filter(Boolean) : [];
+        currentLanUrls = lanUrls;
+        if (selectedLanIdx >= lanUrls.length) selectedLanIdx = 0;
+        renderQr(lanUrls.length ? lanUrls[selectedLanIdx] : "", lanUrls.length);
+
         var albums = Array.isArray(state.albums) ? state.albums : [];
         var openBtn = document.getElementById("openAves");
         if (albums.length > 0) {
@@ -162,6 +182,40 @@
           lastAlbumsKey = "";
         }
       }
+
+      function renderQr(url, totalCount) {
+        var qrBox = document.getElementById("qrBox");
+        var qrUrlEl = document.getElementById("qrUrl");
+        var qrSwitch = document.getElementById("qrSwitch");
+        if (!url) {
+          if (lastRenderedQrUrl !== "") {
+            lastRenderedQrUrl = "";
+            qrBox.innerHTML = '<span class="tv-qr-empty">连接 Wi-Fi 或网线后自动生成二维码</span>';
+          }
+          qrUrlEl.textContent = "等待网络连接...";
+          qrSwitch.hidden = true;
+          return;
+        }
+        if (url !== lastRenderedQrUrl) {
+          lastRenderedQrUrl = url;
+          if (window.AvesQr && window.AvesQr.toSvg) {
+            qrBox.innerHTML = window.AvesQr.toSvg(url);
+          }
+        }
+        qrUrlEl.textContent = url.replace(/\/$/, "");
+        if (totalCount > 1) {
+          qrSwitch.hidden = false;
+          qrSwitch.textContent = "切换地址 (" + (selectedLanIdx + 1) + "/" + totalCount + ")";
+        } else {
+          qrSwitch.hidden = true;
+        }
+      }
+
+      document.getElementById("qrSwitch").addEventListener("click", function () {
+        if (currentLanUrls.length <= 1) return;
+        selectedLanIdx = (selectedLanIdx + 1) % currentLanUrls.length;
+        renderQr(currentLanUrls[selectedLanIdx], currentLanUrls.length);
+      });
 
       var logPanel = document.getElementById("logPanel");
       var logView = document.getElementById("logView");
@@ -222,6 +276,7 @@
             totalPhotos: info.totalPhotos,
             freeLabel: formatBytes(info.freeBytes),
             ipText: host,
+            lanUrls: ["http://" + host + "/"],
             usbStatusText: usb && usb.statusText,
             lastEvent: previewEvent,
             autoStart: auto,
