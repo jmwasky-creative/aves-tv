@@ -159,7 +159,7 @@ class StreamingHttpServer(
     ) {
         var isFirstRequest = true
         while (keepRunning()) {
-            val startNs = System.nanoTime()
+            var startNs = System.nanoTime()
             val logState = RequestLogState()
             var method = ""
             var rawTarget = ""
@@ -175,6 +175,7 @@ class StreamingHttpServer(
                     if (!isFirstRequest) return
                     throw SocketTimeoutException("Read timed out")
                 } ?: return
+                startNs = System.nanoTime()
                 isFirstRequest = false
                 if (requestLine.isEmpty()) continue
 
@@ -280,6 +281,19 @@ class StreamingHttpServer(
             return keepAlive
         }
         if (method == "GET" && serveStatic(segments, output, logState, keepAlive)) return keepAlive
+        if (method == "GET" && segments.size == 1 && segments[0] == "favicon.ico") {
+            logState.isStatic = true
+            writeBinary(
+                output,
+                204,
+                "image/x-icon",
+                ByteArray(0),
+                logState,
+                extraHeaders = "Cache-Control: public, max-age=86400\r\n",
+                keepAlive = keepAlive,
+            )
+            return keepAlive
+        }
 
         // /api/v1/...
         if (segments.size < 3 || segments[0] != "api" || segments[1] != "v1") {

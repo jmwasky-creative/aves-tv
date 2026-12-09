@@ -553,6 +553,44 @@ class StreamingHttpServerTest {
         }
     }
 
+    @Test
+    fun faviconReturns204WithoutWarnLogAndKeepAliveTimingExcludesIdleWait() {
+        val logStore = DebugLogStore()
+        val loggedServer = StreamingHttpServer(port = 0, store = store, logStore = logStore)
+        loggedServer.start()
+        try {
+            val faviconResp = requestRaw(loggedServer.boundPort, "GET", "/favicon.ico")
+            assertEquals(204, statusOf(faviconResp))
+            assertTrue(faviconResp.contains("Cache-Control: public, max-age=86400", ignoreCase = true))
+            assertTrue(logStore.entries().none { it.message.contains("favicon.ico") })
+
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("127.0.0.1", loggedServer.boundPort), 2_000)
+                socket.soTimeout = 2_000
+                val out = socket.getOutputStream()
+                val input = socket.getInputStream()
+
+                out.write("GET /api/v1/info HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1))
+                out.flush()
+                assertTrue(readHttpMessage(input).startsWith("HTTP/1.1 200"))
+
+                Thread.sleep(250)
+
+                out.write("GET /api/v1/info HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1))
+                out.flush()
+                assertTrue(readHttpMessage(input).startsWith("HTTP/1.1 200"))
+            }
+
+            val lastInfoLog = logStore.entries().last { it.message.contains("GET /api/v1/info -> 200") }
+            val msMatch = Regex("\\((\\d+)ms\\)").find(lastInfoLog.message)
+            assertNotNull(msMatch)
+            val elapsedMs = msMatch!!.groupValues[1].toLong()
+            assertTrue("Expected elapsedMs < 150ms, got ${elapsedMs}ms (${lastInfoLog.message})", elapsedMs < 150L)
+        } finally {
+            loggedServer.close()
+        }
+    }
+
     private fun readHttpMessage(input: InputStream): String {
         val headerText = readUntil(input, "\r\n\r\n")
         val contentLength = headerText.lineSequence()
