@@ -35,8 +35,8 @@
 
 仓库不再内置 `dist/` 二进制安装包，签名 Release APK 统一发布在 [**GitHub Releases**](https://github.com/jmwasky-creative/aves-tv/releases)：
 
-- 电视端：`tv-release-v0.2.apk`（应用名：**电视相册接收器**）
-- 手机端：`phone-release-v0.2.apk`（应用名：**电视相册推送**）
+- 电视端：`tv-release-v0.3.apk`（应用名：**电视相册接收器**）
+- 手机端：`phone-release-v0.3.apk`（应用名：**电视相册推送**）
 
 ## 本地编译
 
@@ -72,7 +72,7 @@
 
 ### 1. 电视端准备（只需配置一次）
 1. 在 Android TV 上安装原版 **Aves**（F-Droid 或 GitHub Release，建议 v1.15+，无需改造）。
-2. 从 GitHub Releases 下载并安装 `tv-release-v0.2.apk`（应用名：**电视相册接收器**）。
+2. 从 GitHub Releases 下载并安装 `tv-release-v0.3.apk`（应用名：**电视相册接收器**）。
 3. 用电视遥控器打开一次「电视相册接收器」，看到右上角显示「运行中 · 自动可发现」即可（Android 8/9 老电视按提示同意存储权限；Android 10+ 零权限弹窗）。
 4. 建议在电视系统设置中将「电视相册接收器」设为电池不优化（或点击界面上的「允许后台无限制运行」），确保后台长驻。
 5. 点界面上的「打开 Aves：&lt;相册名&gt;」直达原版 Aves 对应相册：
@@ -80,7 +80,7 @@
    - 或在 Android TV 系统设置 → 屏保 中选择 Aves，并绑定刚推送的相册，待机自动轮播。
 
 ### 2. 手机端日常推图
-1. 从 GitHub Releases 下载并安装 `phone-release-v0.2.apk`（应用名：**电视相册推送**）。
+1. 从 GitHub Releases 下载并安装 `phone-release-v0.3.apk`（应用名：**电视相册推送**）。
 2. 选择以下任一连接方式：
    - **Wi-Fi 局域网**：手机与电视连在同一个家庭局域网（路由器请勿开启 AP / 访客隔离），打开 App 自动连上（跨网段可用顶部「手动连 IP」）。
    - **USB 直连**：无 Wi-Fi 时，直接用 USB 数据线将解锁的手机插到电视 USB 口，按弹窗授权即可自动建立直连通道。

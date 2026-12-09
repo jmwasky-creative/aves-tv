@@ -35,8 +35,8 @@ A local-first dual-device Android app suite: **the phone app automatically disco
 
 Prebuilt APKs are no longer committed under `dist/`. Signed Release APKs are published in [**GitHub Releases**](https://github.com/jmwasky-creative/aves-tv/releases):
 
-- TV Receiver: `tv-release-v0.2.apk` (App name: **电视相册接收器**)
-- Phone Sender: `phone-release-v0.2.apk` (App name: **电视相册推送**)
+- TV Receiver: `tv-release-v0.3.apk` (App name: **电视相册接收器**)
+- Phone Sender: `phone-release-v0.3.apk` (App name: **电视相册推送**)
 
 ## Build from Source
 
@@ -72,13 +72,13 @@ Open the printed `phone.html` and `tv.html` URLs in your browser (default port `
 
 ### 1. TV Setup (One-Time)
 1. Install stock **Aves** on your Android TV (from F-Droid or GitHub Releases, v1.15+ recommended).
-2. Install `tv-release-v0.2.apk` from GitHub Releases.
+2. Install `tv-release-v0.3.apk` from GitHub Releases.
 3. Open **电视相册接收器** once with the TV remote and confirm the top-right badge shows `运行中 · 自动可发现` (grant storage permission on Android 8/9; zero prompts on Android 10+).
 4. Disable battery optimization for the receiver app (or tap **允许后台无限制运行** in the TV UI) so it stays alive in the background.
 5. Tap **打开 Aves：`<AlbumName>`** to jump straight into that album in stock Aves and start a slideshow, or bind it as your Android TV screensaver.
 
 ### 2. Sending Photos from Your Phone
-1. Install `phone-release-v0.2.apk` from GitHub Releases.
+1. Install `phone-release-v0.3.apk` from GitHub Releases.
 2. Connect using either method:
    - **Wi-Fi LAN**: Keep phone and TV on the same non-isolated LAN; the app connects automatically (or use **手动连 IP**).
    - **Direct USB (No Wi-Fi needed)**: Plug your unlocked phone into the TV's USB port with a data cable and accept the USB permission prompts.
