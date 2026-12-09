@@ -35,21 +35,30 @@ class UdpDiscoveryResponder(
         socket = ds
         logStore?.info("UDP", "UDP discovery responder listening on $listenPort")
         thread = Thread({
-            val buf = ByteArray(1024)
+            val buf = ByteArray(256)
+            val receivePacket = DatagramPacket(buf, buf.size)
+            val replyPacket = DatagramPacket(ByteArray(0), 0)
+            var lastInfo: TvDeviceInfo? = null
+            var lastEncodedBytes: ByteArray? = null
             while (running.get()) {
                 try {
-                    val packet = DatagramPacket(buf, buf.size)
-                    ds.receive(packet)
-                    if (DiscoveryProtocol.isDiscoveryRequest(packet.data, packet.length)) {
-                        val responseBytes = DiscoveryProtocol.encodeDiscoveryResponse(infoProvider())
-                        val reply = DatagramPacket(
-                            responseBytes,
-                            responseBytes.size,
-                            packet.address,
-                            packet.port,
-                        )
-                        ds.send(reply)
-                        logStore?.info("UDP", "Discovery probe from ${packet.address.hostAddress}:${packet.port} -> replied")
+                    receivePacket.length = buf.size
+                    ds.receive(receivePacket)
+                    if (DiscoveryProtocol.isDiscoveryRequest(receivePacket.data, receivePacket.length)) {
+                        val info = infoProvider()
+                        val responseBytes = if (info == lastInfo && lastEncodedBytes != null) {
+                            lastEncodedBytes
+                        } else {
+                            DiscoveryProtocol.encodeDiscoveryResponse(info).also {
+                                lastInfo = info
+                                lastEncodedBytes = it
+                            }
+                        }
+                        replyPacket.setData(responseBytes, 0, responseBytes.size)
+                        replyPacket.address = receivePacket.address
+                        replyPacket.port = receivePacket.port
+                        ds.send(replyPacket)
+                        logStore?.info("UDP", "Discovery probe from ${receivePacket.address.hostAddress}:${receivePacket.port} -> replied")
                     }
                 } catch (_: SocketException) {
                     break

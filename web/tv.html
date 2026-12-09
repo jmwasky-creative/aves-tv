@@ -26,6 +26,7 @@
       <button id="rename" type="button">修改电视名称</button>
       <button id="autoStart" type="button">开机自启：已开启</button>
       <button id="batteryWhitelist" type="button">允许后台无限制运行</button>
+      <button id="keepAliveMode" type="button">保活模式：强力保活</button>
       <button id="toggleLogs" type="button">查看日志</button>
     </div>
     <section id="logPanel" class="panel" hidden>
@@ -40,7 +41,15 @@
   <script>
     (function () {
       var native = typeof AvesTvNative !== "undefined" ? AvesTvNative : null;
-      var previewEvent = localStorage.getItem("avestv.lastEvent") || "等待手机推送";
+      function safeStorageGet(key) {
+        if (native) return null;
+        try { return window.localStorage ? window.localStorage.getItem(key) : null; } catch (_) { return null; }
+      }
+      function safeStorageSet(key, value) {
+        if (native) return;
+        try { if (window.localStorage) window.localStorage.setItem(key, value); } catch (_) {}
+      }
+      var previewEvent = safeStorageGet("avestv.lastEvent") || "等待手机推送";
       var seen = null;
       var seenUsb = null;
       var holdEvent = "";
@@ -51,6 +60,7 @@
       var lastAlbumsKey = "";
       var deviceNameEl = document.getElementById("deviceName");
       var currentName = "客厅电视";
+      var currentKeepAlive = true;
 
       function formatBytes(n) {
         if (!n || n <= 0) return "--";
@@ -103,6 +113,15 @@
         } else {
           batteryEl.textContent = "后台保活：受系统省电限制（切后台可能被冻结，建议点击下方按钮允许无限制运行）";
           batteryBtn.textContent = "允许后台无限制运行";
+        }
+        var keepAliveBtn = document.getElementById("keepAliveMode");
+        if (keepAliveBtn) {
+          if (!native) {
+            keepAliveBtn.textContent = "保活模式（仅安卓端）";
+          } else {
+            currentKeepAlive = state.keepAliveWakeLock !== false;
+            keepAliveBtn.textContent = currentKeepAlive ? "保活模式：强力保活" : "保活模式：极致省电";
+          }
         }
 
         var albums = Array.isArray(state.albums) ? state.albums : [];
@@ -160,8 +179,8 @@
 
       function refreshLogs() {
         if (logPanel.hidden) return;
-        if (native && native.logsJson) {
-          logView.textContent = formatLogEntries(JSON.parse(native.logsJson(100)));
+        if (native && native.logsText) {
+          logView.textContent = native.logsText() || "暂无日志";
           logView.scrollTop = logView.scrollHeight;
           return;
         }
@@ -177,8 +196,8 @@
           refreshLogs();
           return;
         }
-        var storedName = localStorage.getItem("avestv.deviceName");
-        var auto = localStorage.getItem("avestv.autoStart") !== "0";
+        var storedName = safeStorageGet("avestv.deviceName");
+        var auto = safeStorageGet("avestv.autoStart") !== "0";
         Promise.all([
           AvesApi.request("GET", "/api/v1/info?poll=1"),
           AvesApi.request("GET", "/api/v1/usb?poll=1").catch(function () { return null; }),
@@ -187,10 +206,10 @@
           var usb = results[1];
           if (seen && (seen.albumCount !== info.albumCount || seen.totalPhotos !== info.totalPhotos)) {
             previewEvent = "刚收到手机相册更新 (" + stamp() + ")";
-            localStorage.setItem("avestv.lastEvent", previewEvent);
+            safeStorageSet("avestv.lastEvent", previewEvent);
           } else if (usb && seenUsb !== null && seenUsb !== !!usb.connected) {
             previewEvent = usb.connected ? "手机已通过 USB 接入 (" + stamp() + ")" : "USB 连接已断开 (" + stamp() + ")";
-            localStorage.setItem("avestv.lastEvent", previewEvent);
+            safeStorageSet("avestv.lastEvent", previewEvent);
           }
           seen = { albumCount: info.albumCount, totalPhotos: info.totalPhotos };
           if (usb) seenUsb = !!usb.connected;
@@ -239,7 +258,7 @@
           return;
         }
         previewEvent = "浏览器预览不会启动 Aves";
-        localStorage.setItem("avestv.lastEvent", previewEvent);
+        safeStorageSet("avestv.lastEvent", previewEvent);
         refresh();
       });
 
@@ -248,7 +267,7 @@
         if (next == null) return;
         var clean = next.trim().slice(0, 40) || "客厅电视";
         if (native) native.rename(clean);
-        else localStorage.setItem("avestv.deviceName", clean);
+        else safeStorageSet("avestv.deviceName", clean);
         refresh();
       });
 
@@ -256,8 +275,8 @@
         if (native) {
           native.setAutoStart(!native.autoStartEnabled());
         } else {
-          var on = localStorage.getItem("avestv.autoStart") !== "0";
-          localStorage.setItem("avestv.autoStart", on ? "0" : "1");
+          var on = safeStorageGet("avestv.autoStart") !== "0";
+          safeStorageSet("avestv.autoStart", on ? "0" : "1");
         }
         refresh();
       });
@@ -277,13 +296,27 @@
           return;
         }
         previewEvent = "浏览器预览无需设置后台保活";
-        localStorage.setItem("avestv.lastEvent", previewEvent);
+        safeStorageSet("avestv.lastEvent", previewEvent);
+        refresh();
+      });
+
+      document.getElementById("keepAliveMode").addEventListener("click", function () {
+        if (native && native.setKeepAliveWakeLock) {
+          native.setKeepAliveWakeLock(!currentKeepAlive);
+          refresh();
+          return;
+        }
+        previewEvent = "浏览器预览无需切换保活模式";
+        safeStorageSet("avestv.lastEvent", previewEvent);
         refresh();
       });
 
       toggleLogsBtn.addEventListener("click", function () {
         logPanel.hidden = !logPanel.hidden;
         toggleLogsBtn.textContent = logPanel.hidden ? "查看日志" : "收起日志";
+        if (native && native.setLogsVisible) {
+          native.setLogsVisible(!logPanel.hidden);
+        }
         if (!logPanel.hidden) refreshLogs();
       });
 
@@ -299,10 +332,21 @@
       window.avesFocus = function () {
         document.getElementById("openAves").focus();
       };
+      window.avesOnState = function (state) {
+        if (state) render(state);
+      };
+      window.avesOnLogs = function (text) {
+        if (!logPanel.hidden) {
+          logView.textContent = text || "暂无日志";
+          logView.scrollTop = logView.scrollHeight;
+        }
+      };
 
       refresh();
-      setInterval(refresh, 1500);
-      if (!native) document.getElementById("openAves").focus();
+      if (!native) {
+        setInterval(refresh, 1500);
+        document.getElementById("openAves").focus();
+      }
     })();
   </script>
 </body>

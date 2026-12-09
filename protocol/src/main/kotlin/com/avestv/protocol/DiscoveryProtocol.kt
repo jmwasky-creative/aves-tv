@@ -24,13 +24,23 @@ object DiscoveryProtocol {
     private val ILLEGAL_FS_CHARS = Regex("[<>:\"/\\\\|?*\\u0000-\\u001F]")
     private val MULTI_SPACE = Regex("\\s+")
 
+    private val REQUEST_MAGIC_BYTES = REQUEST_MAGIC.toByteArray(StandardCharsets.US_ASCII)
+
     fun encodeDiscoveryRequest(): ByteArray =
-        REQUEST_MAGIC.toByteArray(StandardCharsets.UTF_8)
+        REQUEST_MAGIC_BYTES.copyOf()
 
     fun isDiscoveryRequest(bytes: ByteArray, length: Int = bytes.size): Boolean {
-        if (length < REQUEST_MAGIC.length || length > 128) return false
-        val text = String(bytes, 0, length, StandardCharsets.UTF_8).trim()
-        return text == REQUEST_MAGIC
+        val len = length.coerceAtMost(bytes.size)
+        if (len < REQUEST_MAGIC_BYTES.size || len > 128) return false
+        var start = 0
+        while (start < len && (bytes[start].toInt() and 0xFF) <= 0x20) start++
+        var end = len - 1
+        while (end >= start && (bytes[end].toInt() and 0xFF) <= 0x20) end--
+        if (end - start + 1 != REQUEST_MAGIC_BYTES.size) return false
+        for (i in REQUEST_MAGIC_BYTES.indices) {
+            if (bytes[start + i] != REQUEST_MAGIC_BYTES[i]) return false
+        }
+        return true
     }
 
     fun encodeDiscoveryResponse(info: TvDeviceInfo): ByteArray {
